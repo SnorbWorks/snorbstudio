@@ -135,7 +135,8 @@ const html = `
   <div class="ds-sheet-wrap" id="ds-sheet"><div class="ds-doctabs" id="ds-doctabs"></div><div class="ds-loading" id="ds-loading">Loading the CAD engine…</div></div>
   <div class="ds-splitter" id="ds-splitter" title="Drag to resize the panel (double-click to reset)"></div>
   <aside class="ds-side" id="ds-side">
-    <div class="ds-3d" id="ds-3d"></div>
+    <div class="ds-3d" id="ds-3d"><button class="ds-3d-recenter" id="ds-3d-recenter" title="Re-center the 3D view on the part (or double-click the view)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></button></div>
+    <div class="ds-hsplit" id="ds-hsplit" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
     <div class="ds-tabs" id="ds-tabs"><button data-tab="props" class="active">Properties</button><button data-tab="views">Views</button></div>
     <div class="ds-panel" id="ds-panel"></div>
     <div class="ds-panel ds-views-pane hidden" id="ds-views"></div>
@@ -259,6 +260,34 @@ export function mount(root: HTMLElement, studio: Studio) {
     split.addEventListener('pointerup', up);
   });
   split.addEventListener('dblclick', () => { setPanel(PANEL_DEFAULT); try { localStorage.removeItem(PANEL_KEY); } catch { /* ignore */ } });
+
+  // re-center the 3D view: the button in its corner, or double-click the view
+  $('#ds-3d-recenter').addEventListener('click', () => preview.fit());
+  $('#ds-3d').addEventListener('dblclick', (e) => { if (e.target instanceof HTMLCanvasElement) preview.fit(); });
+  // the line under the 3D view: drag it to make the view taller or shorter (remembered)
+  const view3d = $('#ds-3d'), hsplit = $('#ds-hsplit');
+  const VIEW_KEY = 'studio.design.view3dHeight';     // default height is in design.css
+  const setView = (h: number) => {
+    const room = side.getBoundingClientRect().height - 160;     // leave the tabs and some of the panel showing
+    view3d.style.height = `${Math.round(Math.max(120, Math.min(Math.max(120, room), h)))}px`;
+  };
+  try { const h = +(localStorage.getItem(VIEW_KEY) || 0); if (h) setView(h); } catch { /* default */ }
+  hsplit.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    hsplit.setPointerCapture(e.pointerId);
+    hsplit.classList.add('dragging');
+    const y0 = e.clientY, h0 = view3d.getBoundingClientRect().height;
+    const move = (ev: PointerEvent) => setView(h0 + (ev.clientY - y0));
+    const up = () => {
+      hsplit.classList.remove('dragging');
+      hsplit.removeEventListener('pointermove', move);
+      hsplit.removeEventListener('pointerup', up);
+      try { localStorage.setItem(VIEW_KEY, String(view3d.getBoundingClientRect().height)); } catch { /* ignore */ }
+    };
+    hsplit.addEventListener('pointermove', move);
+    hsplit.addEventListener('pointerup', up);
+  });
+  hsplit.addEventListener('dblclick', () => { view3d.style.height = ''; try { localStorage.removeItem(VIEW_KEY); } catch { /* ignore */ } });
 
   sheet.onStatus = (t) => { $('#ds-status').textContent = t; };
   sheet.onGear = (id) => editGear(id, true);
