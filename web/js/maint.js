@@ -342,8 +342,8 @@ function buildExtras() {
   layout.append(el('div', { class: 'card wide' },
     el('div', { class: 'panel-h' }, 'Logs & power'),
     el('div', { class: 'row' },
-      el('a', { class: 'btn sm ghost', href: '/server/files/klippy.log', download: 'klippy.log' }, 'Download Klipper log'),
-      el('a', { class: 'btn sm ghost', href: '/server/files/moonraker.log', download: 'moonraker.log' }, 'Download Moonraker log'),
+      el('a', { class: 'btn sm ghost', href: `${mr.base}/server/files/klippy.log`, download: 'klippy.log' }, 'Download Klipper log'),
+      el('a', { class: 'btn sm ghost', href: `${mr.base}/server/files/moonraker.log`, download: 'moonraker.log' }, 'Download Moonraker log'),
       el('button', { class: 'btn sm ghost', onclick: showLogTail }, 'Show recent Klipper log'),
       el('span', { class: 'spacer' }),
       el('button', { class: 'btn sm ghost', onclick: () => power('reboot') }, 'Reboot Pi'),
@@ -613,7 +613,7 @@ function sizeCard() {
     toast('Slicing the size test plate…');
     try {
       const r = await fetch('/studio-api/calibration/size_test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ material: key }) });
+        body: JSON.stringify({ material: key, printer: mr.printerId }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'Failed');
       for (let i = 0; i < 180; i++) {
@@ -696,7 +696,7 @@ async function tempTower() {
   try {
     const r = await fetch('/studio-api/calibration/temp_tower', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ material: key, start: hot, end: cool, step: 5 }) });
+      body: JSON.stringify({ material: key, start: hot, end: cool, step: 5, printer: mr.printerId }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Failed');
     for (let i = 0; i < 120; i++) {
@@ -802,7 +802,7 @@ async function showLogTail() {
   if (pre.classList.contains('hidden')) return;
   pre.textContent = 'Loading…';
   try {
-    const r = await fetch('/server/files/klippy.log', { headers: { Range: 'bytes=-60000' } });
+    const r = await fetch(`${mr.base}/server/files/klippy.log`, { headers: { Range: 'bytes=-60000' } });
     const text = await r.text();
     pre.textContent = text.split('\n').filter((l) => !l.startsWith('Stats ')).slice(-200).join('\n');
     pre.scrollTop = pre.scrollHeight;

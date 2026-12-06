@@ -1,7 +1,7 @@
 // SnorbStudio: tabs, the always-visible header (state, temps, STOP),
 // the Klipper-not-ready banner and starting prints.
 
-import { mr } from './moonraker.js';
+import { mr, chosenPrinter, PRINTER_KEY } from './moonraker.js';
 import { $, $$, el, toast, attempt, confirmBox, fmtDuration } from './ui.js';
 import { initPrepare } from './prepare.js';
 import { initPrint, bestThumb, dirOf } from './print.js';
@@ -43,12 +43,12 @@ async function startPrint(file) {
       meta.filament_weight_total && `${meta.filament_weight_total.toFixed(0)} g of filament`].filter(Boolean).join(' · ')),
     el('p', { class: 'small' }, 'Before starting: the bed is clear, filament is loaded and the nozzle is clean. The printer heats up, homes, loads the bed map and draws a purge line first.'));
   if (mr.busy) {
-    if (await confirmBox('A print is already running', el('div', {}, body, el('p', {}, 'Add this file to the queue to print next?')), 'Add to queue')) {
+    if (await confirmBox(printerName ? `${printerName} is already printing` : 'A print is already running', el('div', {}, body, el('p', {}, 'Add this file to the queue to print next?')), 'Add to queue')) {
       attempt(() => mr.call('server.job_queue.post_job', { filenames: [file] }), 'Added to the queue');
     }
     return;
   }
-  if (!await confirmBox('Start printing?', body, 'Start print')) return;
+  if (!await confirmBox(printerName ? `Start printing on ${printerName}?` : 'Start printing?', body, 'Start print')) return;
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   const ok = await attempt(() => mr.call('printer.print.start', { filename: file }));
   if (ok !== undefined) app.show('print');
@@ -72,6 +72,8 @@ function updateHeader() {
   }
   pill.textContent = text;
   pill.className = `pill ${cls}`;
+  const mine = printerButtons[mr.printerId];
+  if (mine) { mine.st.textContent = text; mine.st.className = `st ${cls}`; }
   const t = (h) => (h ? `${h.temperature.toFixed(0)}°${h.target ? `/${h.target.toFixed(0)}°` : ''}` : '--');
   $('#hdr-noz').textContent = t(p.extruder);
   $('#hdr-bed').textContent = t(p.heater_bed);
@@ -80,7 +82,7 @@ function updateHeader() {
   printTab.innerHTML = busy ? 'Print <span class="badge">●</span>' : 'Print';
   // a print running shows from every app
   $('#tabs [data-app="print"]').innerHTML = busy ? 'SnorbPrint <span class="badge">●</span>' : 'SnorbPrint';
-  document.title = busy ? `${text} · SnorbStudio` : 'SnorbStudio';
+  document.title = [busy && text, printerName, 'SnorbStudio'].filter(Boolean).join(' · ');
 }
 
 function updateBanner() {
@@ -99,6 +101,77 @@ function updateBanner() {
   $('#kb-title').textContent = mr.klippy === 'shutdown' ? 'The printer stopped' : 'Printer not ready';
   $('#kb-msg').textContent = friendlyKlippy();
 }
+
+// --------------------------------------------------------------- printers
+
+// More than one printer on the Pi: a button for each in the top bar (with its
+// state), the one this page drives highlighted, and its name + colour on the
+// SnorbPrint page row. Switching reloads the page onto the other printer.
+const PRINTER_COLORS = ['#d9a3d8', '#7fd1c7', '#f7c873', '#8fb8ff'];
+const printerButtons = {};
+
+function stateOf(st) {
+  // st: printer.objects.query status (print_stats, virtual_sdcard, idle_timeout) or null when offline
+  if (!st) return ['Offline', 'error'];
+  const s = st.print_stats?.state;
+  const pct = Math.round((st.virtual_sdcard?.progress ?? 0) * 100);
+  if (s === 'printing') return [`Printing ${pct}%`, 'printing'];
+  if (s === 'paused') return [`Paused ${pct}%`, 'paused'];
+  if (st.idle_timeout?.state === 'Printing') return ['Busy', 'printing'];
+  return ['Ready', 'ready'];
+}
+
+async function pollOther(p) {
+  const b = printerButtons[p.id];
+  let st = null;
+  try {
+    const r = await fetch(`${p.prefix}/printer/objects/query?print_stats=state&virtual_sdcard=progress&idle_timeout=state`, { cache: 'no-store' });
+    if (r.ok) st = (await r.json()).result.status;
+  } catch (e) { /* offline */ }
+  const [text, cls] = stateOf(st);
+  b.st.textContent = text;
+  b.st.className = `st ${cls}`;
+  b.btn.title = `${p.name}: ${text}. Click to switch SnorbPrint to it.`;
+}
+
+async function initPrinters() {
+  let list = [];
+  try { list = await (await fetch('/studio-api/printers', { cache: 'no-store' })).json(); } catch (e) { return; }
+  if (!Array.isArray(list) || !list.length) return;
+  const cur = chosenPrinter();
+  const save = (p) => { try { localStorage.setItem(PRINTER_KEY, JSON.stringify({ id: String(p.id), prefix: p.prefix || '' })); } catch (e) { /* ignore */ } };
+  const me = list.find((p) => String(p.id) === cur.id);
+  // the chosen printer went away (or moved): back to the first, on a fresh page
+  if (!me || (me.prefix || '') !== (cur.prefix || '')) { save(me || list[0]); location.reload(); return; }
+  const color = (p, i) => p.color || PRINTER_COLORS[i % PRINTER_COLORS.length];
+  document.documentElement.style.setProperty('--pc', color(me, list.indexOf(me)));
+  if (list.length < 2) return;
+  $('#state-pill').classList.add('hidden');
+  const pick = $('#printer-pick');
+  pick.classList.remove('hidden');
+  list.forEach((p, i) => {
+    const st = el('span', { class: 'st' }, '…');
+    const btn = el('button', { class: String(p.id) === cur.id ? 'active' : '' }, el('b', {}, p.name), st);
+    btn.style.setProperty('--pc', color(p, i));
+    btn.onclick = () => {
+      if (String(p.id) === cur.id) return;
+      save(p);
+      location.reload();
+    };
+    printerButtons[p.id] = { btn, st };
+    pick.append(btn);
+    if (String(p.id) !== cur.id) { pollOther(p); setInterval(() => pollOther(p), 4000); }
+  });
+  const tag = $('#printer-tag');
+  tag.textContent = me.name;
+  tag.classList.remove('hidden');
+  $('#subtabs-print').classList.add('two-printers');
+  $('#estop').title = `Emergency stop ${me.name}: cuts its motors and heaters instantly`;
+  document.title = `${me.name} · SnorbStudio`;
+  printerName = me.name;
+  updateHeader();
+}
+let printerName = '';
 
 // Klipper's state message, in plain words where we know what it means.
 export function friendlyKlippy() {
@@ -120,7 +193,7 @@ function init() {
   $$('.subtabs button').forEach((b) => b.onclick = () => app.show(b.dataset.page));
   $('#estop').onclick = () => {
     mr.call('printer.emergency_stop').catch(() => {});
-    toast('EMERGENCY STOP sent – motors and heaters are off. Restart the printer board to continue.', 'err', 12000);
+    toast(`EMERGENCY STOP sent${printerName ? ` to ${printerName}` : ''} – motors and heaters are off. Restart the printer board to continue.`, 'err', 12000);
   };
   $('#kb-fw').onclick = restartFirmware;
   $('#kb-svc').onclick = restartService;
@@ -173,6 +246,7 @@ function init() {
   mr.on('klippy', () => { updateHeader(); updateBanner(); });
   mr.on('connection', () => { updateHeader(); updateBanner(); });
   setInterval(updateHeader, 2000);
+  initPrinters();
 
   let start = location.hash.slice(1);
   try { start ||= localStorage.getItem('studio.page'); } catch (e) { /* ignore */ }

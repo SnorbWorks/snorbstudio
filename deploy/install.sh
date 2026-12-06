@@ -39,6 +39,23 @@ apply() {
     sed -i "0,/^\[include mainsail.cfg\]/s//[include mainsail.cfg]\n[include studio_macros.cfg]/" "$CFG/printer.cfg"
     KLIPPER=reload
   fi
+  # More printers on this Pi (~/printer_<n>_data, each its own Klipper +
+  # Moonraker): the same macros, with that printer's own variables file.
+  EXTRA=""
+  for P in "$HOME"/printer_*_data; do
+    [ -f "$P/config/printer.cfg" ] || continue
+    sed "s#~/printer_data/#~/$(basename "$P")/#g" "$D/studio_macros.cfg" > "$P/config/studio_macros.cfg.new"
+    if cmp -s "$P/config/studio_macros.cfg.new" "$P/config/studio_macros.cfg"; then
+      rm "$P/config/studio_macros.cfg.new"
+    else
+      mv "$P/config/studio_macros.cfg.new" "$P/config/studio_macros.cfg"; EXTRA="$EXTRA $P"
+    fi
+    if ! grep -q "^\[include studio_macros.cfg\]" "$P/config/printer.cfg"; then
+      sed -i "0,/^\[include mainsail.cfg\]/s//[include mainsail.cfg]\n[include studio_macros.cfg]/" "$P/config/printer.cfg"
+      case "$EXTRA" in *"$P"*) ;; *) EXTRA="$EXTRA $P" ;; esac
+    fi
+  done
+
   # Z guard (Klipper extra: a Python module, so Klipper itself restarts)
   if [ -d "$KLIPPY" ] && changed "$REPO/klipper_extras/z_guard.py" "$KLIPPY/z_guard.py"; then
     cp "$REPO/klipper_extras/z_guard.py" "$KLIPPY/z_guard.py"; KLIPPER=restart
@@ -101,6 +118,14 @@ apply() {
     restart) sudo systemctl restart klipper ;;
     reload)  curl -s -X POST $MR/printer/restart >/dev/null ;;
   esac
+  # the other printers: a new Python extra restarts their Klipper too; new macros reload it
+  for U in $(systemctl list-unit-files 'klipper-*.service' --no-legend 2>/dev/null | awk '{print $1}'); do
+    if [ $KLIPPER = restart ]; then sudo systemctl restart "$U"; fi
+  done
+  for P in $EXTRA; do
+    PORT=$(sed -n 's/^port: *\([0-9]*\).*/\1/p' "$P/config/moonraker.conf" | head -1)
+    if [ -n "$PORT" ]; then curl -s -X POST "http://127.0.0.1:$PORT/printer/restart" >/dev/null; fi
+  done
 }
 
 # 0 = SnorbStudio answers and Klipper (if restarted) loaded its config.

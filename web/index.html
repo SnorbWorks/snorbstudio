@@ -32,6 +32,8 @@
     <button data-app="print" class="active" title="The 3D printer: prepare, print, control, files, maintenance">SnorbPrint</button>
   </nav>
   <div class="status-strip">
+    <!-- more than one printer: one button each (its state), the one this page drives highlighted -->
+    <div class="printer-pick hidden" id="printer-pick" title="Which printer SnorbPrint is driving: click another to switch"></div>
     <span class="pill" id="state-pill">Connecting…</span>
     <span class="temp" title="Nozzle"><i class="dot nozzle"></i><b id="hdr-noz">--</b></span>
     <span class="temp" title="Bed"><i class="dot bed"></i><b id="hdr-bed">--</b></span>
@@ -40,6 +42,7 @@
 </header>
 
 <nav class="subtabs" id="subtabs-print" data-app="print">
+  <span class="printer-tag hidden" id="printer-tag"></span>
   <button data-page="prepare" class="active">Prepare</button>
   <button data-page="print">Print</button>
   <button data-page="control">Control</button>

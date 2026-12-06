@@ -1,4 +1,4 @@
-// Moonraker JSON-RPC over the websocket nginx proxies at /websocket.
+// Moonraker JSON-RPC over the websocket nginx proxies at /websocket (or /pN/websocket).
 // Keeps one merged copy of the subscribed Klipper objects in `printer`
 // and tells listeners when it changes.
 
@@ -11,6 +11,15 @@ const OBJECTS = {
   save_variables: null, 'gcode_macro _STUDIO_FILAMENT': null,
 };
 
+// Which printer this page talks to (the picker in the top bar sets it and
+// reloads). Printer 1 is Moonraker at /websocket and /server/...; another
+// printer is the same under its prefix (/p2/websocket, /p2/server/...).
+export const PRINTER_KEY = 'studio.printer';
+export function chosenPrinter() {
+  try { const p = JSON.parse(localStorage.getItem(PRINTER_KEY) || 'null'); if (p && typeof p.id === 'string') return p; } catch (e) { /* default */ }
+  return { id: '1', prefix: '' };
+}
+
 export class Moonraker extends EventTarget {
   constructor() {
     super();
@@ -20,6 +29,9 @@ export class Moonraker extends EventTarget {
     this.connected = false;
     this.nextId = 1;
     this.pending = new Map();
+    const p = chosenPrinter();
+    this.printerId = p.id;
+    this.base = p.prefix || '';     // '' or '/p2'
     this.connect();
   }
 
@@ -28,7 +40,7 @@ export class Moonraker extends EventTarget {
 
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/websocket`);
+    const ws = new WebSocket(`${proto}://${location.host}${this.base}/websocket`);
     this.ws = ws;
     ws.onopen = async () => {
       this.connected = true;
@@ -132,13 +144,13 @@ export class Moonraker extends EventTarget {
     const fd = new FormData();
     fd.append('file', file, name);
     fd.append('root', root);
-    const r = await fetch('/server/files/upload', { method: 'POST', body: fd });
+    const r = await fetch(`${this.base}/server/files/upload`, { method: 'POST', body: fd });
     if (!r.ok) throw new Error(`Upload failed (${r.status})`);
     return r.json();
   }
 
   fileUrl(root, path) {
-    return `/server/files/${root}/${path.split('/').map(encodeURIComponent).join('/')}`;
+    return `${this.base}/server/files/${root}/${path.split('/').map(encodeURIComponent).join('/')}`;
   }
 }
 

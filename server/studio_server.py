@@ -53,6 +53,28 @@ import updater
 
 HOME = os.path.expanduser("~")
 GCODES = os.path.join(HOME, "printer_data", "gcodes")
+
+
+def printers():
+    """The printers this Pi drives, from ~/printer_data/studio_printers.json:
+    [{"id": "1", "name": "...", "prefix": "", "data": "~/printer_data",
+    "port": 7125}, ...].  Printer 1 is always the main printer_data; with no
+    file there is just that one."""
+    one = {"id": "1", "name": "Printer", "prefix": "", "data": "~/printer_data", "port": 7125}
+    try:
+        with open(os.path.join(HOME, "printer_data", "studio_printers.json")) as f:
+            got = [p for p in json.load(f) if isinstance(p, dict) and p.get("id")]
+    except (OSError, ValueError):
+        got = []
+    return got or [one]
+
+
+def gcodes_dir(printer_id=None):
+    """Where a printer's G-code files live (printer 1 when not given)."""
+    for p in printers():
+        if str(p["id"]) == str(printer_id or "1"):
+            return os.path.join(os.path.expanduser(p.get("data") or "~/printer_data"), "gcodes")
+    raise ValueError("unknown printer")
 MODELS = os.path.join(HOME, "printer_data", "models")
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILES = os.path.join(os.path.dirname(HERE), "profiles")
@@ -495,8 +517,9 @@ def run_slice(job_id, stl_paths, opts, workdir):
                 log.append("thumbnail: %s" % e)
         name = safe_name(opts.get("name") or "model")
         name = os.path.splitext(name)[0] + ".gcode"
-        os.makedirs(GCODES, exist_ok=True)
-        final = unique_path(GCODES, name)
+        out_dir = gcodes_dir(opts.get("printer"))
+        os.makedirs(out_dir, exist_ok=True)
+        final = unique_path(out_dir, name)
         stats = gcode_stats(out_path)
         shutil.move(out_path, final)
         job.update(state="done", progress=100, message="Done",
@@ -550,6 +573,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parts = self.route()
         try:
+            if parts == ["printers"]:
+                return self.send_json([{k: p.get(k) for k in ("id", "name", "prefix", "color")}
+                                       for p in printers()])
             if parts == ["info"]:
                 return self.send_json({
                     "slicer": self.server.slicer_version,
@@ -753,6 +779,10 @@ class Handler(BaseHTTPRequestHandler):
                            ("supports", SUPPORTS)):
             if opts.get(key, next(iter(table))) not in table:
                 return self.error("unknown %s" % key)
+        try:
+            gcodes_dir(opts.get("printer"))
+        except ValueError:
+            return self.error("unknown printer")
         workdir = tempfile.mkdtemp(prefix="studio-slice-")
         paths, pos = [], 4 + n
         for i, part in enumerate(parts):
@@ -814,8 +844,12 @@ class Handler(BaseHTTPRequestHandler):
             zs = sorted({round(float(z), 3) for z in req.get("z", [])})
         except (KeyError, ValueError, TypeError):
             return self.error("bad request")
-        path = os.path.realpath(os.path.join(GCODES, name))
-        if not path.startswith(os.path.realpath(GCODES) + os.sep) or \
+        try:
+            gdir = gcodes_dir(req.get("printer"))
+        except ValueError:
+            return self.error("unknown printer")
+        path = os.path.realpath(os.path.join(gdir, name))
+        if not path.startswith(os.path.realpath(gdir) + os.sep) or \
                 not os.path.isfile(path):
             return self.error("no such file", 404)
         tmp = path + ".studio-tmp"
@@ -855,7 +889,8 @@ class Handler(BaseHTTPRequestHandler):
         boxes_stl(path, boxes)
         opts = {"name": "temp_tower_%s_%d-%d" % (material, temps[0], temps[-1]),
                 "quality": "standard", "material": material, "supports": "none",
-                "infill": 15, "brim": 0, "temp_steps": steps}
+                "infill": 15, "brim": 0, "temp_steps": steps,
+                "printer": str(req.get("printer") or "1")}
         job_id = self.new_job(opts, [path], workdir)
         if not job_id:
             return self.error("Already slicing - wait for it to finish", 409)
@@ -863,7 +898,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def start_size_test(self):
         try:
-            material = json.loads(self.body() or b"{}").get("material", "pla")
+            req = json.loads(self.body() or b"{}")
+            material = req.get("material", "pla")
         except ValueError:
             return self.error("bad request")
         if material not in MATERIAL:
@@ -873,7 +909,7 @@ class Handler(BaseHTTPRequestHandler):
         sizecal.plate_stl(path)
         opts = {"name": "size_test_%s" % material, "quality": "standard",
                 "material": material, "supports": "none", "infill": 20,
-                "brim": 0, "raw_size": True}
+                "brim": 0, "raw_size": True, "printer": str(req.get("printer") or "1")}
         job_id = self.new_job(opts, [path], workdir)
         if not job_id:
             return self.error("Already slicing - wait for it to finish", 409)

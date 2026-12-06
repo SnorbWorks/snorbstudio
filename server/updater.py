@@ -50,9 +50,19 @@ def git(*args, timeout=60):
     return r.stdout.strip()
 
 
-def moonraker(path):
-    with urllib.request.urlopen(MOONRAKER + path, timeout=5) as r:
+def moonraker(path, base=MOONRAKER):
+    with urllib.request.urlopen(base + path, timeout=5) as r:
         return json.load(r)["result"]
+
+
+def printer_ports():
+    """Every printer's Moonraker port (studio_printers.json; 7125 alone without it)."""
+    try:
+        with open(os.path.join(DATA, "studio_printers.json")) as f:
+            ports = [int(p.get("port") or 7125) for p in json.load(f) if isinstance(p, dict)]
+    except (OSError, ValueError, TypeError):
+        ports = []
+    return ports or [7125]
 
 
 class Updater:
@@ -143,24 +153,31 @@ class Updater:
         so nobody is mid-preheat or loading filament."""
         if self.slicing():
             return False, "a slice is running"
-        try:
-            info = moonraker("/printer/info")
-        except Exception:
-            # Moonraker down: nothing can be printing, but only a person
-            # should decide to update in that state.
-            return (not strict), "can't reach Moonraker"
-        if info.get("state") != "ready":
-            return True, ""
-        try:
-            st = moonraker("/printer/objects/query?print_stats=state"
-                           "&extruder=target&heater_bed=target")["status"]
-        except Exception:
-            return False, "can't read the printer state"
-        if st.get("print_stats", {}).get("state") in ("printing", "paused"):
-            return False, "a print is running"
-        if strict and (st.get("extruder", {}).get("target") or
-                       st.get("heater_bed", {}).get("target")):
-            return False, "the heaters are on"
+        # every printer on this Pi must be idle (an update restarts their services)
+        many = len(printer_ports()) > 1
+        for n, port in enumerate(printer_ports(), 1):
+            who = " on printer %d" % n if many else ""
+            base = "http://127.0.0.1:%d" % port
+            try:
+                info = moonraker("/printer/info", base)
+            except Exception:
+                # Moonraker down: nothing can be printing, but only a person
+                # should decide to update in that state.
+                if strict:
+                    return False, "can't reach Moonraker%s" % who
+                continue
+            if info.get("state") != "ready":
+                continue
+            try:
+                st = moonraker("/printer/objects/query?print_stats=state"
+                               "&extruder=target&heater_bed=target", base)["status"]
+            except Exception:
+                return False, "can't read the printer state%s" % who
+            if st.get("print_stats", {}).get("state") in ("printing", "paused"):
+                return False, "a print is running%s" % who
+            if strict and (st.get("extruder", {}).get("target") or
+                           st.get("heater_bed", {}).get("target")):
+                return False, "the heaters are on%s" % who
         return True, ""
 
     def install(self, manual=False):

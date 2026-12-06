@@ -612,6 +612,7 @@ async function slice() {
   const opts = {
     name, quality: $('#quality').value, material: $('#material').value,
     supports: $('#supports').value, overhang: angle(), infill: +$('#infill').value,
+    printer: mr.printerId,
     brim: +$('#brim').value, thumbnail: viewer.snapshot(300), advanced: advancedValues(), size_fix: sizeFixOn,
     parts: ms.map((m, i) => ({ name: m.userData.name, bytes: bufs[i].byteLength })),
   };
@@ -761,7 +762,7 @@ async function setColorChanges(zs) {
   try {
     const r = await fetch('/studio-api/gcode/color_changes', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: previewName, z: zs }) });
+      body: JSON.stringify({ file: previewName, z: zs, printer: mr.printerId }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Failed');
     toast(j.changes ? `${previewName} now pauses for ${j.changes} colour change${j.changes > 1 ? 's' : ''}. When it pauses: Unload, load the new colour, Resume.` : 'Colour changes removed', 'ok', 8000);
