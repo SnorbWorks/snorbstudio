@@ -71,7 +71,7 @@ function updateHeader() {
     else { text = 'Ready'; cls = 'ready'; }
   }
   pill.textContent = text;
-  pill.className = `pill ${cls}`;
+  pill.className = `pill ${cls}${printerName ? ' hidden' : ''}`;   // with the picker, its button shows this
   const mine = printerButtons[mr.printerId];
   if (mine) { mine.st.textContent = text; mine.st.className = `st ${cls}`; }
   const t = (h) => (h ? `${h.temperature.toFixed(0)}°${h.target ? `/${h.target.toFixed(0)}°` : ''}` : '--');
