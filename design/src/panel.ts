@@ -5,7 +5,7 @@ import type { Dim, Feature, MeasureGuide, Vec3 } from './model.js';
 import { presetOf } from './newpartdialog.js';
 import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, type RevolveSide } from './model.js';
 import { holeLabel, KIND_LABEL, SCREWS } from './holes.js';
-import { rememberFit, calibratedFit } from './state.js';
+import { rememberFit, calibratedFit, align, distribute, selectionUnits, type AlignHow } from './state.js';
 import { pitchRadius, outerRadius } from './gears.js';
 import { VIEWS, axisOf } from './views.js';
 import type { State } from './state.js';
@@ -27,6 +27,7 @@ export interface PanelHooks {
   compUpdate(inst: string): void;               // a component copy: the component takes its shapes, every copy follows
   compReset(inst: string): void;                // back to the component
   compDetach(inst: string): void;               // unlink it (shapes stay)
+  icons: Record<string, string>;                // the toolbar's SVG icons (align, distribute)
 }
 
 const NAMES: Record<string, string> = {
@@ -447,8 +448,88 @@ export class Panel {
         for (const f of feats) setOp(f, v as 'add' | 'cut');
       }))));
     }
-    out.push(this.h('Line them up with the align buttons in the bar above. Left, right, top and bottom are as the highlighted view sees them; click in a view to make it the one.', 'ds-note'));
+    out.push(...this.arrange());
     out.push(this.button(`Delete ${st.sels.filter((id) => id !== 'stock').length} things`, () => st.deleteSelected()));
+    return out;
+  }
+
+  /**
+   * Align and Distribute for a multi-selection (a group counts as one block).
+   * Left, right, top and bottom are as the highlighted view sees them.
+   */
+  private arrSeg(options: [string, string][], value: string, set: (v: string) => void): HTMLElement {
+    const d = this.seg(options, value, set);
+    d.classList.add('ds-small', 'ds-arr-seg');
+    return d;
+  }
+
+  private arrange(): HTMLElement[] {
+    const st = this.st;
+    const I = this.hooks.icons;
+    const units = selectionUnits(st).length;
+    if (!units) return [];
+    const withBody = st.sels.includes('stock');
+    const toBody = withBody || units === 1;
+    const view = VIEWS[st.activeView].label;
+    const ibtn = (icon: string, title: string, fn: () => void, disabled = false) => {
+      const b = document.createElement('button');
+      b.className = 'ds-ibtn'; b.innerHTML = icon; b.title = title; b.disabled = disabled; b.onclick = fn;
+      return b;
+    };
+    const row = (...kids: HTMLElement[]) => { const g = document.createElement('div'); g.className = 'ds-group'; g.append(...kids); return g; };
+    const out: HTMLElement[] = [this.h(`Align (in ${view})`)];
+    const hows: [AlignHow, string][] = [['left', 'Left edges'], ['hcenter', 'Centres across'], ['right', 'Right edges'], ['top', 'Top edges'], ['vmiddle', 'Middles up and down'], ['bottom', 'Bottom edges']];
+    const to = toBody ? 'part' : st.alignTo;
+    const abtn = ([how, t]: [AlignHow, string]) => ibtn(I[how], `Align ${t.toLowerCase()}`, () => align(st, how, to));
+    const pair = document.createElement('div');
+    pair.className = 'ds-arr-row';
+    pair.append(row(...hows.slice(0, 3).map(abtn)), row(...hows.slice(3).map(abtn)));
+    out.push(pair);
+    if (toBody) out.push(this.h(withBody ? 'To the body (it stays put).' : 'A group lines up to the body as one block.', 'ds-note'));
+    else out.push(this.arrSeg([['selection', 'To each other'], ['part', 'To the body']], st.alignTo, (v) => { st.alignTo = v as 'selection' | 'part'; st.emit('select'); }));
+    if (units < 2) return out;
+
+    out.push(this.h(`Distribute (in ${view})`));
+    out.push(this.arrSeg([['centre', 'Centres'], ['gap', 'Gaps']], st.distBy, (v) => { st.distBy = v as 'centre' | 'gap'; st.emit('select'); }));
+    const even = st.distStep === null;
+    out.push(this.arrSeg([['even', 'Evenly'], ['set', 'Set spacing']], even ? 'even' : 'set', (v) => {
+      st.distStep = v === 'even' ? null : (st.distStep ?? (st.p.units === 'in' ? 25.4 : 10)); st.emit('select');
+    }));
+    if (!even) {
+      const wrap = document.createElement('label');
+      wrap.className = 'ds-field ds-dist-step';
+      wrap.title = st.distBy === 'centre' ? 'From one centre to the next' : 'The space between one and the next';
+      const span = document.createElement('span');
+      span.textContent = st.distBy === 'centre' ? 'Spacing' : 'Gap';
+      const inp = document.createElement('input');
+      inp.type = 'text'; inp.inputMode = 'decimal'; inp.spellcheck = false;
+      inp.value = String(+this.toUnits(st.distStep!).toFixed(st.p.precision + 2));
+      const commit = () => {
+        let v: number;
+        try { v = evalExpr(inp.value.trim(), sizeValues(st.p)); } catch { inp.classList.add('ds-bad'); return; }
+        inp.classList.remove('ds-bad');
+        st.distStep = this.fromUnits(v);
+      };
+      inp.addEventListener('change', commit);
+      inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); });
+      const unit = document.createElement('i');
+      unit.textContent = st.p.units;
+      wrap.append(span, inp, unit);
+      out.push(wrap);
+    }
+    const need = even ? 3 : 2;
+    const go = (dir: 'h' | 'v') => {
+      const inp = this.el.querySelector('.ds-dist-step input') as HTMLInputElement | null;
+      inp?.dispatchEvent(new Event('change'));
+      distribute(st, dir, st.distBy, st.distStep ?? undefined);
+    };
+    const what = st.distBy === 'centre' ? 'centres' : 'gaps';
+    const how = (from: string) => even ? 'evenly between the outermost two' : `by the set spacing, from the ${from} one (it stays put)`;
+    out.push(row(
+      ibtn(I.disth, `Space the ${what} across, ${how('left')}`, () => go('h'), units < need),
+      ibtn(I.distv, `Space the ${what} up and down, ${how('bottom')}`, () => go('v'), units < need),
+    ));
+    if (units < need) out.push(this.h(`Evenly needs 3 or more things selected (a group counts as one).`, 'ds-note'));
     return out;
   }
 

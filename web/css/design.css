@@ -76,6 +76,9 @@
 .ds-ibtn:disabled { opacity: .35; cursor: default; }
 .ds-ibtn svg { width: 18px; height: 18px; }
 .ds-seg.ds-small button { padding: 4px 10px; font-size: 12px; }
+.ds-seg.ds-arr-seg { display: flex; width: 100%; margin: 6px 0; }
+.ds-seg.ds-arr-seg button { flex: 1; padding: 4px 6px; white-space: nowrap; }
+.ds-arr-row { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* selection extras on the sheet */
 .ds-selected-soft { stroke: #e58fc0; stroke-width: 1.2; }

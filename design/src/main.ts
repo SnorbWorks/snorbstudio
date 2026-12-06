@@ -6,7 +6,7 @@ import { newProject, newId, isShape, findRef, profile, type P2 } from './model.j
 import { FOOTPRINTS, placeFootprint, footprintFrom, savedFootprint, type Footprint, type SavedFootprint } from './footprints.js';
 import { openSaveDialog, lastWhere } from './savedialog.js';
 import { compFootprint, copiesOf, defFromCopy, detach, differs, insertCopy, linkCopy, makeComponent, members, updateCopies, type CompDef } from './components.js';
-import { State, align, distribute, rememberFit, loadCalibratedFit, type AlignHow, type Tool } from './state.js';
+import { State, align, distribute, selectionUnits, rememberFit, loadCalibratedFit, type AlignHow, type Tool } from './state.js';
 import { VIEWS, parallel } from './views.js';
 import { fmtLen } from './sheet.js';
 import { Sheet, isTyping } from './sheet.js';
@@ -162,6 +162,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   // the size calibration's hole fit: new parts start with it, the Sheet panel offers it
   loadCalibratedFit().then(() => panel.render());
   const panel = new Panel($('#ds-panel'), st, {
+    icons: ICONS,
     gear: (id) => editGear(id, false),
     compUpdate: (inst) => compUpdate(inst),
     compReset: (inst) => compReset(inst),
@@ -1321,7 +1322,6 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
 
   // ---------------------------------------------------------- the bar that follows the selection
-  let alignTo: 'selection' | 'part' = 'selection';
   let edgeMode: 'fillet' | 'chamfer' = 'fillet', edgeSize = 1;
   const applyEdges = () => {
     if (!st.edges.length || !(edgeSize > 0)) return;
@@ -1437,21 +1437,24 @@ export function mount(root: HTMLElement, studio: Studio) {
       kids.push(mk('span', 'ds-ctx-hint', st.sides.sides.length === 2 ? 'Set its radius on the right.' : 'Option-Shift-click a side next to it to pick their corner.'));
     } else if (feats.length > 1 || (feats.length === 1 && st.sels.includes('stock'))) {
       const withBody = st.sels.includes('stock');
-      kids.push(label(withBody ? `Body + ${feats.length} shape${feats.length > 1 ? 's' : ''}` : `${feats.length} shapes`));
-      kids.push(alignGroup(withBody ? 'part' : alignTo));
+      const nUnits = selectionUnits(st).length;
+      const oneBlock = nUnits === 1;          // a single group: it lines up to the body as one block
+      kids.push(label(withBody ? `Body + ${feats.length} shape${feats.length > 1 ? 's' : ''}` : st.oneGroup ? `Group of ${feats.length}` : `${feats.length} shapes`));
+      kids.push(alignGroup(withBody || oneBlock ? 'part' : st.alignTo));
       if (withBody) kids.push(mk('span', 'ds-ctx-hint', 'to the body (it stays put)'));
+      else if (oneBlock) kids.push(mk('span', 'ds-ctx-hint', 'to the body'));
       else {
         const seg = mk('div', 'ds-seg ds-small');
         for (const [v, t] of [['selection', 'to each other'], ['part', 'to the body']] as const) {
-          const b = mk('button', alignTo === v ? 'active' : '', t) as HTMLButtonElement;
-          b.onclick = () => { alignTo = v; renderCtx(); };
+          const b = mk('button', st.alignTo === v ? 'active' : '', t) as HTMLButtonElement;
+          b.onclick = () => { st.alignTo = v; st.emit('select'); };
           seg.appendChild(b);
         }
         kids.push(seg);
       }
-      kids.push(group(
-        iconBtn(ICONS.disth, 'Space the centres evenly across (3 or more)', () => distribute(st, 'h'), feats.length < 3),
-        iconBtn(ICONS.distv, 'Space the centres evenly up and down (3 or more)', () => distribute(st, 'v'), feats.length < 3),
+      if (!oneBlock) kids.push(group(
+        iconBtn(ICONS.disth, 'Space the centres evenly across (3 or more; groups count as one). More ways in Properties.', () => distribute(st, 'h'), nUnits < 3),
+        iconBtn(ICONS.distv, 'Space the centres evenly up and down (3 or more; groups count as one). More ways in Properties.', () => distribute(st, 'v'), nUnits < 3),
       ));
       kids.push(mk('span', 'ds-ctx-hint', `in ${view}`));
       kids.push(group(iconBtn(ICONS.trash, 'Delete (⌫)', () => st.deleteSelected())));

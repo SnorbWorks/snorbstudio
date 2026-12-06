@@ -1,5 +1,6 @@
 // App state: the project, the selection, undo/redo and the latest build.
 
+import { alignDelta, distributeDeltas, type AlignHow, type DistBy } from './arrange.js';
 import { curveProject } from './curvefit.js';
 import type { Feature, Project, Vec3, ViewName } from './model.js';
 import { bounds2d, featureCorners, depthExtent, depthRange, farDepth, into, isShape, nearDepth, newId, newProject, rotateFeature, scaleFeature, withGroups, profile, DEFAULT_FIT, type P2 } from './model.js';
@@ -45,6 +46,9 @@ export class State {
   sels: string[] = [];                // selected: 'stock' or feature ids
   sides: { id: string; sides: number[] } | null = null;   // Option-clicked sides of one rectangle
   activeView: ViewName = 'top';       // the view last worked in: alignment goes by its left/right/top/bottom
+  alignTo: 'selection' | 'part' = 'selection';    // align: to each other or to the body
+  distBy: DistBy = 'centre';          // distribute: centre to centre, or the gaps between
+  distStep: number | null = null;     // distribute: null = evenly, else this spacing (mm)
   tool: Tool = 'select';
   farFace = false;                    // the hidden-line tool: new shapes go on the far face, seen through the part
   edges: Vec3[] = [];                 // the edge tool: picked edges (a point on each)
@@ -478,54 +482,68 @@ export function viewRanges(view: ViewName, it: Item): [[number, number], [number
   return [rng(V.uDir), rng(V.vDir)];
 }
 
-export type AlignHow = 'left' | 'hcenter' | 'right' | 'top' | 'vmiddle' | 'bottom';
+export type { AlignHow, DistBy } from './arrange.js';
+
+/**
+ * What align and distribute move: each loose shape on its own, each group (or
+ * component copy) as one block, so a group keeps its own layout.
+ */
+export function selectionUnits(st: State): Item[][] {
+  const units = new Map<string, Item[]>();
+  for (const id of st.sels) {
+    if (id === 'stock') continue;
+    const it = itemFor(st, id);
+    if (!it) continue;
+    const key = st.feature(id)?.group ?? id;
+    if (!units.has(key)) units.set(key, []);
+    units.get(key)!.push(it);
+  }
+  return [...units.values()];
+}
+
+function unitSpan(view: ViewName, u: Item[], k: number): [number, number] {
+  const r = u.map((it) => viewRanges(view, it)[k]);
+  return [Math.min(...r.map((x) => x[0])), Math.max(...r.map((x) => x[1]))];
+}
+
+function moveUnit(view: ViewName, u: Item[], k: number, d: number) {
+  if (!d) return;
+  const V = VIEWS[view];
+  const w = k === 0 ? V.toWorld(d, 0, 0) : V.toWorld(0, d, 0);
+  for (const it of u) it.move(w);
+}
 
 /**
  * Line the selected shapes up, the way the active view sees them: left,
  * right, top and bottom are that view's. To the selection's own bounds, or
- * to the part (the stock block).
+ * to the part (the stock block). A lone group can only go to the part.
  */
 export function align(st: State, how: AlignHow, to: 'selection' | 'part') {
+  const units = selectionUnits(st);
+  if (!units.length) return;
   // with the body selected too, it's the one the others line up to (it stays put)
-  if (st.sels.includes('stock')) to = 'part';
+  if (st.sels.includes('stock') || units.length === 1) to = 'part';
   const view = st.activeView;
-  const V = VIEWS[view];
-  const items = st.sels.filter((id) => id !== 'stock').map((id) => itemFor(st, id)).filter((x): x is Item => !!x);
-  if (!items.length) return;
-  const horiz = how === 'left' || how === 'hcenter' || how === 'right';
-  const k = horiz ? 0 : 1;
-  const span = (it: Item) => viewRanges(view, it)[k];
-  let lo: number, hi: number;
-  if (to === 'part') [lo, hi] = viewRanges(view, itemFor(st, 'stock')!)[k];
-  else { lo = Math.min(...items.map((it) => span(it)[0])); hi = Math.max(...items.map((it) => span(it)[1])); }
-  st.change(() => {
-    for (const it of items) {
-      const [a, b] = span(it);
-      let d = 0;
-      if (how === 'left' || how === 'bottom') d = lo - a;
-      else if (how === 'right' || how === 'top') d = hi - b;
-      else d = (lo + hi) / 2 - (a + b) / 2;
-      it.move(horiz ? V.toWorld(d, 0, 0) : V.toWorld(0, d, 0));
-    }
-  });
+  const k = how === 'left' || how === 'hcenter' || how === 'right' ? 0 : 1;
+  const spans = units.map((u) => unitSpan(view, u, k));
+  const [lo, hi] = to === 'part'
+    ? viewRanges(view, itemFor(st, 'stock')!)[k]
+    : [Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))];
+  st.change(() => units.forEach((u, i) => moveUnit(view, u, k, alignDelta(spans[i], how, lo, hi))));
 }
 
-/** Space the selected shapes' centres evenly between the outermost two. */
-export function distribute(st: State, dir: 'h' | 'v') {
+/**
+ * Space the selected shapes (groups as blocks) across or up the active view:
+ * centre to centre or by the gaps between them; evenly between the outermost
+ * two, or by a set step (mm) from the left/bottom-most one.
+ */
+export function distribute(st: State, dir: 'h' | 'v', by: DistBy = 'centre', step?: number) {
+  const units = selectionUnits(st);
   const view = st.activeView;
-  const V = VIEWS[view];
   const k = dir === 'h' ? 0 : 1;
-  const items = st.sels.filter((id) => id !== 'stock').map((id) => itemFor(st, id)).filter((x): x is Item => !!x);
-  if (items.length < 3) return;
-  const mid = (it: Item) => { const [a, b] = viewRanges(view, it)[k]; return (a + b) / 2; };
-  const sorted = items.map((it) => ({ it, c: mid(it) })).sort((a, b) => a.c - b.c);
-  const first = sorted[0].c, last = sorted[sorted.length - 1].c;
-  st.change(() => {
-    sorted.forEach(({ it, c }, i) => {
-      const d = first + ((last - first) * i) / (sorted.length - 1) - c;
-      it.move(dir === 'h' ? V.toWorld(d, 0, 0) : V.toWorld(0, d, 0));
-    });
-  });
+  const deltas = distributeDeltas(units.map((u) => unitSpan(view, u, k)), by, step);
+  if (deltas.every((d) => Math.abs(d) < 1e-9)) return;
+  st.change(() => units.forEach((u, i) => moveUnit(view, u, k, deltas[i])));
 }
 
 export { axisOf };
