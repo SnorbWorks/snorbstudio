@@ -76,6 +76,26 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
 - **One name, one part**: a design `X.json` and a library `X.stl` are the
   same part; never let two files share a name.
 
+## Two printers on one Pi (since 2026-12-06)
+
+- Each printer has its **own Klipper + Moonraker**: printer 1 = `~/printer_data`,
+  services `klipper`/`moonraker`, port 7125; printer 2 = `~/printer_2_data`,
+  services `klipper-printer2`/`moonraker-printer2`, port 7126, reached through
+  nginx as `/p2/websocket` and `/p2/server/...`.
+- The list is `~/printer_data/studio_printers.json` on the Pi (id, name, prefix,
+  data, port). `/studio-api/printers` serves it; with no file there is one printer.
+- Both boards are CH340s **without serial numbers**: `printer.cfg` finds each by
+  **USB port** (`/dev/serial/by-path/...usb-0:1.3...` = printer 1, `1.4` = printer 2).
+  Swapping the cables swaps the printers.
+- SnorbPrint: the top bar picker (`app.js initPrinters`) stores the choice in
+  localStorage `studio.printer` and reloads; `mr.base` is the prefix, `mr.printerId`
+  goes with slice/calibration requests so G-code lands in that printer's files.
+- `install.sh` copies the macros to every `~/printer_*_data` with its own
+  variables file; the updater waits until **every** printer is idle.
+- Printer 2 is a stock Ender 3 (V4.2.2), no probe yet: Z homes on the switch.
+  Its config is mirrored in the ender3-pi repo (`printer2/`).
+- Not per printer yet: size calibration and filament squish defaults are shared.
+
 ## Printer facts (Klipper)
 
 - Probe: CR Touch, offsets x −43, y −10. Bed travel 0–235 in X and Y;
