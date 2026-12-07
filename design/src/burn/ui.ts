@@ -204,7 +204,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     $('#bn-zpct').textContent = `${Math.round(W / view.w / (96 / IN) * 100)}%`;
   }
   function fit() {
-    const W = Math.max(1, svg.clientWidth), H = Math.max(1, svg.clientHeight), b = bed(), pad = 1.08;
+    const W = Math.max(1, svg.clientWidth), H = Math.max(1, svg.clientHeight), b = bed(), pad = 1.16;
     const w = Math.max(b.w * pad, b.h * pad * W / H);
     view = { x: b.w / 2 - w / 2, y: b.h / 2 - w * H / W / 2, w, h: w * H / W };
     draw();
@@ -219,21 +219,26 @@ export function mount(root: HTMLElement, studio: Studio) {
     return [view.x + (ev.clientX - r.left) / r.width * view.w, view.y + (ev.clientY - r.top) / r.height * view.h];
   }
 
-  const gBed = sv('g'), gObjs = sv('g'), gLive = sv('g', { 'pointer-events': 'none' }), gSel = sv('g'), gTemp = sv('g', { 'pointer-events': 'none' });
-  svg.append(gBed, gObjs, gLive, gSel, gTemp);
+  const gBed = sv('g'), gObjs = sv('g'), gLive = sv('g', { 'pointer-events': 'none' }), gSel = sv('g'), gTemp = sv('g', { 'pointer-events': 'none' }), gRule = sv('g', { 'pointer-events': 'none' });
+  svg.append(gBed, gObjs, gLive, gSel, gTemp, gRule);
 
   function drawBed() {
     const b = bed(), k = px(), m = eng.bed;
     gBed.replaceChildren();
     gBed.append(sv('rect', { x: 0, y: 0, width: b.w, height: b.h, class: 'bn-bed' }));
-    const stepMm = units === 'in' ? IN : 10, bold = units === 'in' ? 6 : 5;
-    let d1 = '', d2 = '';
-    if (stepMm / k > 5) {
-      // grid lines counted from the engraver's zero corner
-      const fx = m.origin.endsWith('right'), fy = m.origin.startsWith('front');
-      for (let i = 1; i * stepMm < b.w - 0.01; i++) { const x = fx ? b.w - i * stepMm : i * stepMm; const seg = `M${x} 0V${b.h}`; if (i % bold) d1 += seg; else d2 += seg; }
-      for (let i = 1; i * stepMm < b.h - 0.01; i++) { const y = fy ? b.h - i * stepMm : i * stepMm; const seg = `M0 ${y}H${b.w}`; if (i % bold) d1 += seg; else d2 += seg; }
-    }
+    // blocks of 50 mm with fainter 1 mm lines inside (1 in and 1/8 in when showing inches), counted from
+    // the engraver's zero corner. Zoomed far out the fine lines would be a grey wash, so they widen.
+    const block = units === 'in' ? IN : 50;
+    const fines = units === 'in' ? [IN / 8, IN / 4, IN / 2] : [1, 5, 10];
+    const fine = fines.find((f) => f / k >= 2) || 0;
+    const fx = m.origin.endsWith('right'), fy = m.origin.startsWith('front');
+    const rule = (step: number, skip: number) => {
+      let d = '';
+      for (let i = 1; i * step < b.w - 0.01; i++) { if (skip && Math.abs(i * step / skip - Math.round(i * step / skip)) < 1e-6) continue; const x = fx ? b.w - i * step : i * step; d += `M${+x.toFixed(3)} 0V${b.h}`; }
+      for (let i = 1; i * step < b.h - 0.01; i++) { if (skip && Math.abs(i * step / skip - Math.round(i * step / skip)) < 1e-6) continue; const y = fy ? b.h - i * step : i * step; d += `M0 ${+y.toFixed(3)}H${b.w}`; }
+      return d;
+    };
+    const d1 = fine ? rule(fine, block) : '', d2 = rule(block, 0);
     gBed.append(sv('path', { d: d1, class: 'bn-grid' }), sv('path', { d: d2, class: 'bn-grid bn-grid2' }));
     // the zero corner
     const z = toMachine(m, [0, 0]) as P2, zx = m.origin.endsWith('right') ? b.w : 0, zy = m.origin.startsWith('front') ? b.h : 0;
@@ -313,8 +318,49 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
   }
 
+  /** Rulers along the top and left edges, numbered from the engraver's zero corner. */
+  let pointer: P2 | null = null;
+  function drawRulers() {
+    gRule.replaceChildren();
+    const k = px(), R = 20 * k, b = bed(), m = eng.bed;
+    const fx = m.origin.endsWith('right'), fy = m.origin.startsWith('front');
+    const steps = units === 'in' ? [0.125, 0.25, 0.5, 1, 2, 5, 10, 20, 50] : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    const step = fromL(steps.find((v) => fromL(v) / k >= 56) || steps[steps.length - 1]);
+    const parts = units === 'in' ? 4 : 5, minor = step / parts;
+    const bg = 'fill:#f4f5f7;stroke:none', txt = 'fill:#6b6d76;stroke:none;font-family:ui-monospace,Menlo,monospace';
+    gRule.append(sv('rect', { x: view.x, y: view.y, width: view.w, height: R, style: bg }), sv('rect', { x: view.x, y: view.y, width: R, height: view.h, style: bg }));
+    let ticks = '';
+    // across the top: the engraver's X
+    const mx = (x: number) => (fx ? b.w - x : x), my = (y: number) => (fy ? b.h - y : y);
+    const xa = Math.min(mx(view.x + R), mx(view.x + view.w)), xb = Math.max(mx(view.x + R), mx(view.x + view.w));
+    for (let i = Math.ceil(xa / minor); i * minor <= xb; i++) {
+      const x = mx(i * minor), big = i % parts === 0;          // mx is its own inverse
+      ticks += `M${+x.toFixed(3)} ${view.y + R}v${-(big ? R * 0.55 : R * 0.25)}`;
+      if (big) { const t = sv('text', { x: x + 3 * k, y: view.y + 9.5 * k, 'font-size': 9.5 * k, style: txt }); t.textContent = `${+L(i * minor).toFixed(3)}`; gRule.append(t); }
+    }
+    // down the side: the engraver's Y
+    const ya = Math.min(my(view.y + R), my(view.y + view.h)), yb = Math.max(my(view.y + R), my(view.y + view.h));
+    for (let i = Math.ceil(ya / minor); i * minor <= yb; i++) {
+      const y = my(i * minor), big = i % parts === 0;
+      ticks += `M${view.x + R} ${+y.toFixed(3)}h${-(big ? R * 0.55 : R * 0.25)}`;
+      if (big) { const tx = view.x + 9.5 * k, ty = y - 3 * k; const t = sv('text', { x: tx, y: ty, 'font-size': 9.5 * k, transform: `rotate(-90 ${tx} ${ty})`, style: txt }); t.textContent = `${+L(i * minor).toFixed(3)}`; gRule.append(t); }
+    }
+    gRule.append(sv('path', { d: ticks, style: 'stroke:#8c8e97;stroke-width:1' }));
+    gRule.append(sv('path', { d: `M${view.x} ${view.y + R}H${view.x + view.w}M${view.x + R} ${view.y}V${view.y + view.h}`, style: 'stroke:#c9ccd4;stroke-width:1' }));
+    if (pointer) gRule.append(sv('path', { d: `M${pointer[0]} ${view.y}v${R}M${view.x} ${pointer[1]}h${R}`, style: 'stroke:#b04aa5;stroke-width:1.2', id: 'bn-rcur' }));
+    const corner = sv('rect', { x: view.x, y: view.y, width: R, height: R, style: bg }); gRule.append(corner);
+    const u = sv('text', { x: view.x + R / 2, y: view.y + 13 * k, 'font-size': 9 * k, 'text-anchor': 'middle', style: txt }); u.textContent = units; gRule.append(u);
+  }
+  function rulerMark(p: P2 | null) {
+    pointer = p;
+    const k = px(), R = 20 * k; let c = gRule.querySelector('#bn-rcur');
+    if (!p) { c?.remove(); return; }
+    if (!c) { drawRulers(); return; }
+    c.setAttribute('d', `M${p[0]} ${view.y}v${R}M${view.x} ${p[1]}h${R}`);
+  }
+
   function draw() {
-    setView(); drawBed();
+    setView(); drawBed(); drawRulers();
     gObjs.replaceChildren(...design.objs.map(drawObj));
     drawSel(); drawLive(); drawTemp();
   }
@@ -449,6 +495,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   svg.addEventListener('pointermove', (ev) => {
     const p = pt(ev);
+    rulerMark(p);
     if (!drag) {
       if (tool === 'line' && pen) { penAt = ev.shiftKey && pen.length ? snap45(pen[pen.length - 1], p) : p; drawTemp(); }
       status(p); return;
@@ -535,6 +582,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
     if (d.moved) changed(); else { drawSel(); }
   });
+  svg.addEventListener('pointerleave', () => rulerMark(null));
   svg.addEventListener('dblclick', (ev) => {
     if (tool === 'line' && pen) { pen.pop(); finishPen(false); return; }
     const o = topAt(pt(ev));

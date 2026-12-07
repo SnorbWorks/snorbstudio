@@ -450,8 +450,8 @@
 .bn-sheet { width: 100%; height: 100%; display: block; background: #e9eaee; outline: none; touch-action: none; user-select: none; }
 /* !important: .ds-sheet styles its shapes */
 .bn-bed { fill: #fff !important; stroke: #9a9ca3; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.bn-grid { fill: none; stroke: #eceef2; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.bn-grid2 { stroke: #d9dce3; }
+.bn-grid { fill: none; stroke: #eef0f4; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.bn-grid2 { stroke: #c3c7d1; }
 .bn-zero { fill: none; stroke: #b04aa5; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .bn-zero-dot { fill: #b04aa5; }
 .bn-bedname { fill: #7b7d86; font-family: ui-sans-serif, system-ui, sans-serif; }
