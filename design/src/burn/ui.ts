@@ -56,7 +56,7 @@ const html = `
   <input class="ds-name" id="bn-name" title="Design name" spellcheck="false">
   <div class="bn-right">
     <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
-    <div class="bn-pick" id="bn-pick" title="Which engraver this is for"></div>
+    <div class="printer-pick" id="bn-pick" title="Which engraver SnorbBurn is working with: click another to switch"></div>
     <button class="btn primary" id="bn-send" title="Work out the job and load it on the picked engraver. Starting it is done at the engraver.">Send to engraver</button>
   </div>
   <input type="file" id="bn-file" accept=".svg,.dxf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.snorbburn,image/*" multiple hidden>
@@ -135,7 +135,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   const visible = () => root.offsetParent !== null;
   const eng = new Engravers(toast, (what) => {
-    if (what === 'list') eng.renderPicker($('#bn-pick'));
+    if (what === 'list' || what === 'picker') eng.renderPicker($('#bn-pick'));
+    if (what === 'picker') return;
     if (what !== 'status') { draw(); renderPanel(); }
     eng.renderControls($('#bn-laser'));
     if (what === 'status') { drawLive(); if (tab === 'machine' && !panel.contains(document.activeElement)) renderPanel(); }

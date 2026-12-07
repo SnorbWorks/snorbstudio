@@ -137,6 +137,14 @@ check(call(LOCAL, 'home', 'POST')[0] == 400, 'home refused when the machine has 
 # --- laser mode off blocks a start
 c, r = call(LOCAL, 'start', 'POST'); check(c == 200, 'start works with laser mode on'); call(LOCAL, 'stop', 'POST'); wait(lambda s: not s['job']['running'] and s['state'] == 'Idle', 6, 'stopped')
 
+# --- a short job is not "finished" while the head is still on its way (it must stay pausable)
+call(LOCAL, 'machine', 'PUT', b'{"port":"SIMx1"}'); call(LOCAL, 'disconnect', 'POST'); call(LOCAL, 'connect', 'POST'); time.sleep(1.5)
+job('G0 X10 Y10\nG1 X200 Y10 S100 F3000\n'); call(LOCAL, 'start', 'POST'); time.sleep(1.0)
+s_ = status(); check(s_['job']['running'] and s_['job']['done'] == s_['job']['lines'], 'a job handed over whole is still running while the head moves', s_['job'])
+c, r = call(REMOTE, 'pause', 'POST'); time.sleep(0.6); check(c == 200 and status()['job']['paused'], 'and can be paused from anywhere')
+call(LOCAL, 'stop', 'POST'); time.sleep(2); call(LOCAL, 'unlock', 'POST'); time.sleep(0.5)
+call(LOCAL, 'machine', 'PUT', b'{"port":"SIMx30"}'); call(LOCAL, 'disconnect', 'POST'); call(LOCAL, 'connect', 'POST'); time.sleep(1.5)
+
 # --- an engraver whose zero is on its switches: stay clear of the zero corner
 time.sleep(2); print('  (state after the stop: %s)' % status()['state']); r_ = call(LOCAL, 'unlock', 'POST'); time.sleep(1); print('  (unlock: %s -> %s)' % (r_, status()['state']))     # stopping mid-move leaves the engraver in an alarm
 call(LOCAL, 'machine', 'PUT', b'{"edgeX":6,"edgeY":6}')

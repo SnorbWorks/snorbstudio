@@ -45,8 +45,12 @@ export class Engravers {
   private last: P2 | null = null;
   private wasRunning = false;
   private busy = false;
+  others = new Map<string, Status | null>();   // the engravers not picked: watched too, more slowly
+  private pressing = false;                     // a button in the controls is held down: do not rebuild under the finger
+  private watched = new WeakSet<HTMLElement>();
+  private pickerKey = '';
 
-  constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list') => void, private visible: () => boolean) {}
+  constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list' | 'picker') => void, private visible: () => boolean) {}
 
   get local() { return !!(this.cur?.here && this.status?.local); }
   get bed() { return this.machine; }
@@ -73,6 +77,8 @@ export class Engravers {
     this.here = hr.ok && hr.here ? { id: String(hr.id), name: String(hr.name), color: String(hr.color || '#d9a3d8'), here: true, online: true } : null;
     await this.refreshList();
     this.timer = window.setInterval(() => this.tick(), 400);
+    window.setInterval(() => this.watchOthers(), 2000);
+    this.watchOthers();
     this.tick();
   }
   async refreshList() {
@@ -126,6 +132,36 @@ export class Engravers {
     this.last = st.connected ? at : null;
     this.changed('status');
   }
+  private baseOf(e: Entry) { return e.here ? '/burn-api/' : `/burn-api/m/${e.id}/`; }
+  /** Keep an eye on the engravers that are not the picked one, so all of them can be seen (and stopped) from one place. */
+  async watchOthers() {
+    if (!this.visible()) return;
+    await Promise.all(this.list.filter((e) => e.id !== this.cur?.id).map(async (e) => {
+      const r = await this.ask('status', 'GET', undefined, this.baseOf(e));
+      this.others.set(e.id, r.ok ? (r as unknown as Status) : null);
+      e.online = r.ok;
+    }));
+    this.changed('status');
+  }
+  /** One line about an engraver: what it is doing. */
+  brief(s: Status | null | undefined): { text: string; pct: number; cls: string } {
+    if (!s) return { text: 'not answering', pct: 0, cls: 'error' };
+    if (!s.connected) return { text: 'not connected', pct: 0, cls: 'error' };
+    const j = s.job, pct = j.lines ? Math.round(j.done / j.lines * 100) : 0;
+    if (j.paused) return { text: `paused ${pct}%`, pct, cls: 'paused' };
+    if (j.running) return { text: `burning ${pct}%`, pct, cls: 'printing' };
+    if (s.state === 'Alarm') return { text: 'alarm', pct: 0, cls: 'error' };
+    if (s.state === 'Idle') return { text: 'ready', pct: j.result ? pct : 0, cls: 'ready' };
+    return { text: s.state === 'Hold' ? 'holding' : s.state === 'Home' ? 'homing' : 'moving', pct: 0, cls: 'printing' };
+  }
+  private statusOf(e: Entry) { return e.id === this.cur?.id ? this.status : this.others.get(e.id); }
+  /** Pause or Stop an engraver that is not the picked one. */
+  async actOn(e: Entry, path: string) {
+    const r = await this.ask(path, 'POST', undefined, this.baseOf(e));
+    this.say(`${e.name}: ${r.message || (r.ok ? 'done.' : 'no answer.')}`, r.ok ? 'ok' : 'err');
+    this.watchOthers();
+  }
+
   /** Where the head is, on the bed as drawn; null when not known. */
   head(): P2 | null { const s = this.status; return s && s.connected ? fromMachine(this.machine, [s.x, s.y]) : null; }
   /** Send a finished job to the picked engraver (works from anywhere; starting it does not). */
@@ -139,12 +175,15 @@ export class Engravers {
 
   // ------------------------------------------------------------------ the picker in the bar
 
+  /** The same pills as SnorbPrint's printer picker: name in its colour, then what it is doing. */
   renderPicker(host: HTMLElement) {
     host.replaceChildren();
-    if (!this.list.length) { host.append(h('button', { class: 'bn-pickbtn none', title: 'No engraver has been added yet', onclick: () => this.openTab?.() }, 'No engraver')); return; }
+    host.classList.add('printer-pick');
+    if (!this.list.length) { host.append(h('button', { title: 'No engraver has been added yet', onclick: () => this.openTab?.() }, h('b', {}, 'No engraver'))); return; }
     for (const m of this.list) {
-      const b = h('button', { class: `bn-pickbtn${this.cur?.id === m.id ? ' active' : ''}`, title: `${m.name}${m.here ? ' (this computer)' : ''}${m.online === false ? ': not answering' : ''}. Click to work with it.`,
-        onclick: () => this.pick(m.id) }, h('i', { class: `bn-dot${m.online === false ? ' off' : ''}` }), m.name);
+      const br = this.brief(this.statusOf(m));
+      const b = h('button', { class: this.cur?.id === m.id ? 'active' : '', title: `${m.name}${m.here ? ' (this computer)' : ''}: ${br.text}. Click to work with it.`,
+        onclick: () => this.pick(m.id) }, h('b', {}, m.name), h('span', { class: `st ${br.cls}` }, br.text));
       b.style.setProperty('--pc', m.color || '#d9a3d8');
       host.append(b);
     }
@@ -154,6 +193,35 @@ export class Engravers {
   // ------------------------------------------------------------------ the controls (where SnorbCAD has its 3D view)
 
   renderControls(host: HTMLElement) {
+    if (!this.watched.has(host)) {
+      this.watched.add(host);
+      host.addEventListener('pointerdown', () => { this.pressing = true; });
+      window.addEventListener('pointerup', () => { if (this.pressing) { this.pressing = false; setTimeout(() => this.changed('status'), 60); } });
+    }
+    if (this.pressing) return;      // rebuilding now would swallow the click (it matters most for Stop)
+    this.renderOne(host);
+    this.renderOthers(host);
+    const key = this.list.map((e) => e.id + this.brief(this.statusOf(e)).text + (e.id === this.cur?.id)).join('|');
+    if (key !== this.pickerKey) { this.pickerKey = key; this.changed('picker'); }
+  }
+  /** The other engravers, under the picked one's controls: progress, Pause and Stop without switching. */
+  private renderOthers(host: HTMLElement) {
+    const rest = this.list.filter((e) => e.id !== this.cur?.id);
+    if (!rest.length) return;
+    const box = h('div', { class: 'bn-others' }, h('div', { class: 'bn-others-h' }, rest.length === 1 ? 'The other engraver' : 'The other engravers'));
+    for (const e of rest) {
+      const s = this.others.get(e.id), b = this.brief(s);
+      const dot = h('i', { class: `bn-dot${s ? '' : ' off'}` }); dot.style.background = e.color || '#d9a3d8';
+      const bar = h('div', { class: 'bn-bar' }, h('i', {})); (bar.firstChild as HTMLElement).style.width = `${b.pct}%`;
+      box.append(h('div', { class: 'bn-other' },
+        h('button', { class: 'bn-other-name', title: `Work with ${e.name}`, onclick: () => this.pick(e.id) }, dot, h('b', {}, e.name), h('span', {}, s?.job.running || s?.job.paused ? `${s.job.name}: ${b.text}` : b.text)),
+        h('button', { class: 'bn-b warn', title: `Pause ${e.name}: the laser goes out and the head waits`, disabled: !(s && s.connected && s.job.running && !s.job.paused), onclick: () => this.actOn(e, 'pause') }, 'Pause'),
+        h('button', { class: 'bn-b stop', title: `Stop ${e.name} now`, disabled: !(s && s.connected), onclick: () => this.actOn(e, 'stop') }, 'Stop'),
+        bar));
+    }
+    host.append(box);
+  }
+  private renderOne(host: HTMLElement) {
     const s = this.status, m = this.machine, local = this.local;
     host.replaceChildren();
     if (!this.cur) {

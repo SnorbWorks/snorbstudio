@@ -391,10 +391,14 @@ namespace SnorbBurn {
       }
     }
 
+    // A short job is all handed over before the engraver has even begun to move, and the last status
+    // report still says Idle. So "finished" waits for reports that came after the last line was taken.
+    static int reportsSinceAck = 0;
     static void OnLine(string line) {
       lock (S) {
-        if (line[0] == '<') { Status(line); return; }
+        if (line[0] == '<') { reportsSinceAck++; Status(line); return; }
         if (line == "ok" || line.StartsWith("error:")) {
+          reportsSinceAck = 0;
           Sent st = inflight.Count > 0 ? inflight.Dequeue() : null;
           if (st != null) { used -= st.Len; if (st.JobLine >= 0) jobDone = st.JobLine + 1; }
           if (line != "ok") {
@@ -471,7 +475,7 @@ namespace SnorbBurn {
             while (todo.Count > 0 && used + todo.Peek().Length + 1 <= RX_ROOM) Send(todo.Dequeue(), -1);
             if (running && !paused) {
               while (jobNext < job.Count && used + job[jobNext].Length + 1 <= RX_ROOM) { Send(job[jobNext], jobNext); jobNext++; }
-              if (jobNext >= job.Count && jobDone >= job.Count && inflight.Count == 0 && state == "Idle") {
+              if (jobNext >= job.Count && jobDone >= job.Count && inflight.Count == 0 && state == "Idle" && reportsSinceAck >= 2) {
                 running = false; ended = now; jobResult = "Finished."; Log("job finished: " + jobName);
               }
             }
