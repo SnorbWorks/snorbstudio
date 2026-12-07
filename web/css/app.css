@@ -47,6 +47,10 @@ a { color: var(--accent2); }
   border-bottom: 2px solid transparent; font-weight: 600;
 }
 .tabs button.has-update::after { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 5px; vertical-align: super; }
+.set-upd { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.set-upd-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#settings-btn.has-update { position: relative; }
+#settings-btn.has-update::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent2); }
 .upd-note { color: var(--accent2); }
 .upd-err { color: var(--bad); }
 .upd-list { margin: 4px 0 8px 18px; padding: 0; }

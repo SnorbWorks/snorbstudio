@@ -4,8 +4,9 @@
 The Pi serves SnorbStudio with nginx + studio_server.py next to Klipper. This
 does the same job for a computer that has no printer: it hands out web/ and
 answers the part of /studio-api/ that keeps saved work (SnorbCAD parts,
-footprints, components, SnorbCAM jobs, models). There is no slicing, no
-updater and no printer here.
+footprints, components, SnorbCAM jobs, models). There is no slicing and no
+printer here. Like the Pi it follows master on GitHub: it looks once when it
+starts and when someone presses Check now (Settings), and installs when asked.
 
 It marks the page as an office copy (data-host="office" on <html>), and the
 page then leaves SnorbPrint out. The Pi never runs this file.
@@ -18,8 +19,10 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -54,7 +57,101 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 # what the Pi passes on to the printer or the ShopBot; nothing answers those here
 ELSEWHERE = ("/websocket", "/printer/", "/api/", "/access/", "/machine/", "/server/", "/cut-api/")
 # the parts of /studio-api/ that need the printer's Pi
-PI_ONLY = ("update", "slice", "jobs", "gcode", "calibration", "printers")
+PI_ONLY = ("slice", "jobs", "gcode", "calibration", "printers")
+
+
+# ---------------------------------------------------------------- updates from GitHub
+# The office copy is a checkout of the repo that follows master, like the Pi's. Owner rule: no
+# periodic checks. It looks once after starting and when someone presses Check now; it installs
+# when someone presses Install now (a fast-forward only, then this program starts itself again).
+BRANCH = "master"
+
+
+class Updates:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.busy = ""              # "", "checking" or "installing"
+        self.error = None
+        self.checked = 0
+        self.behind = 0
+        self.commits = []
+        self.installed = 0
+
+    def git(self, *args, timeout=120):
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        r = subprocess.run(["git", "-C", REPO] + list(args), capture_output=True, text=True, timeout=timeout, env=env)
+        if r.returncode:
+            raise RuntimeError(" ".join((r.stderr or r.stdout).split())[:300] or "git %s failed" % args[0])
+        return r.stdout.strip()
+
+    def version(self):
+        try:
+            sha, date, subject = self.git("log", "-1", "--format=%h%x09%cI%x09%s", timeout=20).split("\t", 2)
+            return {"sha": sha, "date": date, "subject": subject}
+        except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
+            return None
+
+    def status(self):
+        return {"git": os.path.isdir(os.path.join(REPO, ".git")), "version": self.version(), "behind": self.behind,
+                "commits": self.commits, "checked": self.checked, "checking": self.busy == "checking",
+                "installing": self.busy == "installing", "error": self.error, "installed": self.installed}
+
+    def take(self, what):
+        with self.lock:
+            if self.busy:
+                return False
+            self.busy = what
+            return True
+
+    def check(self):
+        if not self.take("checking"):
+            return
+        try:
+            self.look()
+            self.error = None
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            self.error = "Could not look for updates: %s" % e
+        finally:
+            self.busy = ""
+
+    def look(self):
+        self.git("fetch", "--quiet", "origin", BRANCH)
+        self.behind = int(self.git("rev-list", "--count", "HEAD..origin/" + BRANCH))
+        log = self.git("log", "-20", "--format=%h%x09%cI%x09%s", "HEAD..origin/" + BRANCH)
+        self.commits = [dict(zip(("sha", "date", "subject"), l.split("\t", 2))) for l in log.splitlines() if l]
+        self.checked = time.time()
+
+    def install(self):
+        """Move to what is on GitHub. True when something was installed (the caller then restarts)."""
+        if not self.take("installing"):
+            return False
+        try:
+            self.look()
+            if not self.behind:
+                self.error = None
+                return False
+            if self.git("status", "--porcelain", "--untracked-files=no"):
+                raise RuntimeError("this copy has changes of its own that are not on GitHub, so it was left alone")
+            self.git("merge", "--ff-only", "--quiet", "origin/" + BRANCH)
+            self.behind, self.commits, self.error, self.installed = 0, [], None, time.time()
+            return True
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
+            self.error = "The update was not installed: %s" % e
+            return False
+        finally:
+            self.busy = ""
+
+
+UPDATES = Updates()
+
+
+def restart_soon():
+    """Start this program again, so new Python code is used too (the pages are read fresh anyway)."""
+    def go():
+        time.sleep(1.0)
+        print("restarting after an update", flush=True)
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + sys.argv[1:])
+    threading.Thread(target=go, daemon=True).start()
 
 
 # ---------------------------------------------------------------- SnorbBurn: the engravers
@@ -208,6 +305,8 @@ class Office(ss.Handler):
             return self.page()
         if a == "host":
             return self.send_json({"mode": "office"})
+        if a == "update":
+            return self.send_json(UPDATES.status())
         if a in PI_ONLY:
             return self.error("not on the office copy", 404)
         return super().do_GET()
@@ -232,6 +331,17 @@ class Office(ss.Handler):
     def do_POST(self):
         if self.path.startswith("/burn-api/"):
             return self.burn("POST")
+        parts = self.route() if self.api() == "update" else []
+        if parts == ["update", "check"]:
+            UPDATES.check()
+            return self.send_json(UPDATES.status())
+        if parts == ["update", "install"]:
+            done = UPDATES.install()
+            out = dict(UPDATES.status(), restarting=done)
+            self.send_json(out)
+            if done:
+                restart_soon()
+            return None
         return self.error("not on the office copy", 404)
 
     def page(self, head=False):
@@ -279,6 +389,8 @@ def main():
         sys.exit(1)
     srv.slicer_version = "none"
     print("SnorbStudio office host on port %d, saved work in %s" % (srv.server_address[1], DATA), flush=True)
+    # one look for updates after starting (never on a timer)
+    threading.Timer(20, UPDATES.check).start()
     srv.serve_forever()
 
 

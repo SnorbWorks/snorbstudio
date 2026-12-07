@@ -37,13 +37,63 @@ export function initSettings(app, office, appOf, lastPageOf) {
     apply();
   }
 
+  // ---- software updates (the office copy; the printer's Pi has its own card under Maintenance)
+  let upd = null;
+  const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const mark = () => $('#settings-btn').classList.toggle('has-update', !!(upd && upd.behind));
+  async function updAsk(path) {
+    const r = await fetch(`/studio-api/update${path}`, { method: path ? 'POST' : 'GET' });
+    if (!r.ok) throw new Error(`the server answered ${r.status}`);
+    upd = await r.json(); mark();
+    return upd;
+  }
+  function updateBox() {
+    const body = el('div', { class: 'small' }, 'Looking…');
+    const check = el('button', { class: 'btn sm ghost', type: 'button' }, 'Check now');
+    const run = async (path, btn, label) => {
+      btn.disabled = true; btn.textContent = label;
+      try {
+        const u = await updAsk(path);
+        if (u.restarting) {
+          body.replaceChildren(el('p', { class: 'upd-note' }, 'Installed. SnorbStudio is restarting; this page reloads in a moment.'));
+          setTimeout(() => location.reload(), 4000);
+          return;
+        }
+      } catch (e) { toast(`That did not work: ${e.message}`, 'err', 7000); }
+      render();
+    };
+    check.onclick = () => run('/check', check, 'Checking…');
+    function render() {
+      check.disabled = false; check.textContent = 'Check now';
+      const u = upd;
+      if (!u) return body.replaceChildren(el('p', { class: 'muted' }, 'Could not ask this copy about updates.'));
+      if (!u.git) return body.replaceChildren(el('p', { class: 'muted' }, "This copy was not installed from GitHub, so it can't update itself."));
+      const v = u.version || {};
+      const rows = [el('p', {}, 'Installed: ', el('b', {}, v.subject || '?'), el('span', { class: 'muted' }, ` (${v.sha || '?'}${v.date ? ', ' + when(v.date) : ''})`))];
+      if (u.behind) {
+        const go = el('button', { class: 'btn sm primary', type: 'button' }, 'Install now');
+        go.onclick = () => run('/install', go, 'Installing…');
+        rows.push(el('p', { class: 'upd-note' }, `${u.behind} update${u.behind > 1 ? 's' : ''} ready:`),
+          el('ul', { class: 'upd-list' }, ...u.commits.map((c) => el('li', {}, c.subject, el('span', { class: 'muted' }, ` – ${when(c.date)}`)))), go);
+      } else {
+        rows.push(el('p', { class: 'muted' }, u.checked ? `Up to date – last checked ${when(u.checked * 1000)}.` : 'Not checked yet since SnorbStudio started.'));
+      }
+      if (u.error) rows.push(el('p', { class: 'upd-err' }, u.error));
+      body.replaceChildren(...rows);
+    }
+    updAsk('').catch(() => { upd = null; }).then(render);
+    return el('div', { class: 'set-upd' }, el('div', { class: 'set-upd-h' }, el('b', {}, 'Software updates'), check),
+      el('p', { class: 'small muted' }, 'This copy follows SnorbStudio on GitHub. It looks once when it starts, and when you press Check now.'), body);
+  }
+  if (office) setTimeout(() => updAsk('').catch(() => {}), 40000);     // after the copy's own look at start-up: mark the gear
+
   async function open() {
     const boxes = list.map((a) => el('label', { class: 'set-app' },
       el('input', { type: 'checkbox', 'data-app': a.id, checked: shown(a.id) }),
       el('span', {}, el('b', {}, a.name), el('span', { class: 'muted small' }, a.what))));
     const body = el('div', {},
       el('p', { class: 'small muted' }, 'Choose which apps show in the bar on this copy of SnorbStudio. Nothing is deleted: an app you switch off keeps its saved work and comes back when you switch it on.'),
-      ...boxes);
+      ...boxes, office ? updateBox() : null);
     if (!await confirmBox('Settings', body, 'Save')) return;
     const apps = {};
     for (const b of boxes) { const i = b.querySelector('input'); apps[i.dataset.app] = i.checked; }
