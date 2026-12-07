@@ -268,6 +268,14 @@ run on Windows or a real laser.**
   job's tag matches the sheet the button reads Start (machine-only). Change
   the sheet and it is Prepare again. A summary (time, size, corner, top
   power) shows above the buttons.
+- **Design / Monitor** (owner: like CAD and Print in one app; switch in the
+  bar). Monitor opens by itself when a burn starts on the picked engraver and
+  (a burn found already running shows the Prepare button as In progress,
+  which leads there). It
+  has only progress, Pause / Resume, Stop, Clear trail and Back to Design; the
+  drawing tools are hidden and the sheet can't be changed. The trail is kept
+  only for a burn and drawn only in Monitor; the art shows under it only when
+  the job was made from this sheet.
 - **Office host** (`deploy/office_host.py`): keeps the list of engravers
   (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
   marked as forwarded so it never counts as local. A bridge lists itself:

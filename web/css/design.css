@@ -539,6 +539,17 @@
 .bn-side-btns { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bn-steps { align-self: stretch; }
 .bn-steps button { flex: 1; padding: 4px 0; font-size: 12px; }
+.bn-mon .bn-left { visibility: hidden; }
+.bn-mon #bn-ctx, .bn-mon #bn-tool, .bn-mon #bn-tabs, .bn-mon #bn-panel, .bn-mon #bn-est { display: none; }
+.bn-mon #bn-name { pointer-events: none; border-color: transparent; background: none; }
+.bn-mon-job { margin: 12px 0 10px; }
+.bn-mon-name { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bn-mon-pct { font-size: 40px; font-weight: 700; line-height: 1.15; }
+.bn-mon-job .bn-bar { height: 10px; border-radius: 5px; }
+.bn-run.two { grid-template-columns: 1fr 1fr; }
+.bn-run.two .bn-b { padding: 12px 0; font-size: 14px; }
+.bn-mon-foot { display: flex; gap: 6px; margin-top: 8px; }
+.bn-mon-foot .btn { flex: 1; }
 .bn-job { margin-top: 10px; }
 .bn-sum { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin: 6px 0 2px; font-size: 12px; }
 .bn-sum div { display: flex; justify-content: space-between; gap: 6px; }

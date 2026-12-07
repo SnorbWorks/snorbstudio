@@ -56,6 +56,7 @@ const html = `
   </div>
   <input class="ds-name" id="bn-name" title="Design name" spellcheck="false">
   <div class="bn-right">
+    <div class="ds-seg" id="bn-view" title="Design: draw and lay out. Monitor: watch a burn (it opens by itself when one starts)"><button data-v="design">Design</button><button data-v="monitor">Monitor</button></div>
     <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
     <div class="printer-pick" id="bn-pick" title="Which engraver SnorbBurn is working with: click another to switch"></div>
   </div>
@@ -134,7 +135,13 @@ export function mount(root: HTMLElement, studio: Studio) {
     host.append(t); setTimeout(() => t.remove(), kind === 'err' ? 8000 : 4500);
   };
   const visible = () => root.offsetParent !== null;
+  const syncView = () => {
+    const mon = eng.view === 'monitor';
+    if (root.classList.contains('bn-mon') !== mon) { root.classList.toggle('bn-mon', mon); if (mon) { sel = new Set(); tool = 'select'; } }
+    root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.classList.toggle('active', b.dataset.v === eng.view));
+  };
   const eng = new Engravers(toast, (what) => {
+    syncView();
     if (what === 'list' || what === 'picker') eng.renderPicker($('#bn-pick'));
     if (what === 'picker') return;
     if (what !== 'status') { draw(); renderPanel(); }
@@ -340,14 +347,17 @@ export function mount(root: HTMLElement, studio: Studio) {
   /** What changes while a burn runs: the head, where it has been, the edge of the loaded job. */
   function drawLive() {
     gLive.replaceChildren();
-    const s = eng.status, k = px(), m = eng.bed;
+    const s = eng.status, k = px(), m = eng.bed, mon = eng.view === 'monitor';
+    // Monitor: the art sits faintly under the trail, and only when it is what is being burnt
+    gObjs.style.opacity = mon ? '0.3' : ''; gObjs.style.pointerEvents = mon ? 'none' : '';
+    gObjs.style.display = mon && !eng.sheetIsJob() ? 'none' : '';
     if (!s) return;
     if (s.job.lines > 0 && s.job.box.length === 4 && s.job.box[2] > s.job.box[0]) {
       const a = toMachine(m, [s.job.box[0], s.job.box[1]]), b = toMachine(m, [s.job.box[2], s.job.box[3]]);
       gLive.append(sv('rect', { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), width: Math.abs(b[0] - a[0]), height: Math.abs(b[1] - a[1]), class: 'bn-jobbox', 'vector-effect': 'non-scaling-stroke' }));
     }
     let on = '', off = '';
-    for (const t of eng.trail) { const seg = `M${+t.a[0].toFixed(2)} ${+t.a[1].toFixed(2)}L${+t.b[0].toFixed(2)} ${+t.b[1].toFixed(2)}`; if (t.on) on += seg; else off += seg; }
+    if (mon) for (const t of eng.trail) { const seg = `M${+t.a[0].toFixed(2)} ${+t.a[1].toFixed(2)}L${+t.b[0].toFixed(2)} ${+t.b[1].toFixed(2)}`; if (t.on) on += seg; else off += seg; }
     if (off) gLive.append(sv('path', { d: off, class: 'bn-trail', 'vector-effect': 'non-scaling-stroke' }));
     if (on) gLive.append(sv('path', { d: on, class: 'bn-trail bn-burnt', 'vector-effect': 'non-scaling-stroke' }));
     const hd = eng.head();
@@ -475,7 +485,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     svg.focus();
     const p = pt(ev);
     if (ev.button === 1 || space) { drag = { kind: 'pan', start: p, before: [], moved: false, marked: false, view0: { ...view }, client0: [ev.clientX, ev.clientY] }; svg.setPointerCapture(ev.pointerId); return; }
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || eng.view === 'monitor') return;      // Monitor is for watching: nothing on the sheet can be changed
     svg.setPointerCapture(ev.pointerId);
     if (tool === 'zoom') { drag = { kind: 'zoombox', start: p, before: [], moved: false, marked: false }; return; }
     if (tool === 'line') {
@@ -659,6 +669,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (!visible() || typing(ev.target) || document.querySelector('.ds-modal')) return;
     const cmd = ev.metaKey || ev.ctrlKey, key = ev.key.toLowerCase();
     if (ev.key === ' ') { space = true; svg.style.cursor = 'grab'; ev.preventDefault(); return; }
+    if (eng.view === 'monitor') return;
     if (cmd && key === 'z') { ev.preventDefault(); if (ev.shiftKey) doRedo(); else doUndo(); return; }
     if (cmd && key === 's') { ev.preventDefault(); save(false); return; }
     if (cmd && key === 'a') { ev.preventDefault(); sel = new Set(design.objs.map((o) => o.id)); tool = 'select'; draw(); renderPanel(); syncBar(); return; }
@@ -1143,6 +1154,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   $('#bn-zin').onclick = () => zoomAt([view.x + view.w / 2, view.y + view.h / 2], 1 / 1.4);
   $('#bn-zout').onclick = () => zoomAt([view.x + view.w / 2, view.y + view.h / 2], 1.4);
   $('#bn-zpct').onclick = () => { const w = svg.clientWidth / (96 / IN); zoomAt([view.x + view.w / 2, view.y + view.h / 2], w / view.w); };
+  root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.onclick = () => eng.setView(b.dataset.v as 'design' | 'monitor'));
+  syncView();
   root.querySelectorAll<HTMLElement>('[data-u]').forEach((b) => b.onclick = () => { units = b.dataset.u as 'mm' | 'in'; try { localStorage.setItem('studio.burn.units', units); } catch { /* ignore */ } draw(); renderPanel(); });
   root.querySelectorAll<HTMLElement>('#bn-tool [data-tool]').forEach((b) => b.onclick = () => setTool(b.dataset.tool as Tool));
   root.querySelectorAll<HTMLElement>('#bn-tabs button').forEach((b) => b.onclick = () => { tab = b.dataset.tab as typeof tab; if (tab === 'machine') eng.loadMachine(); renderPanel(); });

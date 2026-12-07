@@ -44,6 +44,7 @@ export class Engravers {
   private timer = 0;
   private last: P2 | null = null;
   private wasRunning = false;
+  private fresh = true;       // no status seen yet for this engraver: a burn already under way does not pull the page into Monitor
   private busy = false;
   others = new Map<string, Status | null>();   // the engravers not picked: watched too, more slowly
   private pressing = false;                     // a button in the controls is held down: do not rebuild under the finger
@@ -51,13 +52,20 @@ export class Engravers {
   private pickerKey = '';
   outline?: (each: boolean) => P2[][];        // the art's outlines in this engraver's own mm (the page supplies it)
   traceEach = false;
+  // Design or Monitor (owner: like having CAD and Print in one app). Monitor is the burn being watched:
+  // progress, Pause / Resume, Stop and the trail; it opens by itself when a burn starts.
+  view: 'design' | 'monitor' = 'design';
+  setView(v: 'design' | 'monitor') { if (this.view !== v) { this.view = v; this.changed('view'); } }
+  clearTrail() { this.trail = []; this.changed('status'); }
+  /** Is the job on the engraver the one made from this sheet? (Monitor shows the art under the trail only then.) */
+  sheetIsJob(): boolean { return this.matches(this.sheet?.().fp || ''); }
   // Prepare / Start: the page says what is on its sheet (a fingerprint) and how to make a job of it
   sheet?: () => { fp: string; empty: boolean };
   prepare?: () => Promise<void>;
   preparing = false;
   private sent: { id: string; fp: string; name: string; lines: number } | null = null;
 
-  constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list' | 'picker') => void, private visible: () => boolean) {}
+  constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list' | 'picker' | 'view') => void, private visible: () => boolean) {}
 
   get local() { return !!(this.cur?.here && this.status?.local); }
   get bed() { return this.machine; }
@@ -113,7 +121,7 @@ export class Engravers {
     const same = e && this.cur && e.id === this.cur.id;
     this.cur = e;
     if (remember && e) { try { localStorage.setItem(PICKED, e.id); } catch { /* ignore */ } }
-    if (!same) { this.status = null; this.offline = ''; this.trail = []; this.last = null; this.machine = { ...DEFAULT_MACHINE, ...(e ? { id: e.id, name: e.name, color: e.color } : {}) }; this.loadMachine(); }
+    if (!same) { this.status = null; this.offline = ''; this.trail = []; this.last = null; this.wasRunning = false; this.fresh = true; this.view = 'design'; this.machine = { ...DEFAULT_MACHINE, ...(e ? { id: e.id, name: e.name, color: e.color } : {}) }; this.loadMachine(); }
     this.changed('list');
   }
   async loadMachine() {
@@ -135,15 +143,21 @@ export class Engravers {
     this.offline = ''; this.status = st;
     if (first) this.loadMachine();
     // the trail: where the head has been, bold where the laser was on
-    if (st.job.running && !this.wasRunning) this.trail = [];
+    // Kept only for a burn (not for jogging or tracing), and shown only in Monitor.
+    const began = st.job.running && !this.wasRunning, burning = st.job.running || st.job.paused || this.wasRunning;
+    // Monitor opens by itself when a burn starts while this page is watching; one found already running
+    // shows as In progress, and the person switches when they want to.
+    const open = began && !this.fresh; this.fresh = false;
+    if (began) this.trail = [];
+    if (open) this.view = 'monitor';
     this.wasRunning = st.job.running;
     const at = fromMachine(this.machine, [st.x, st.y]);
-    if (st.connected && this.last && (Math.abs(at[0] - this.last[0]) > 0.02 || Math.abs(at[1] - this.last[1]) > 0.02)) {
+    if (st.connected && burning && this.last && (Math.abs(at[0] - this.last[0]) > 0.02 || Math.abs(at[1] - this.last[1]) > 0.02)) {
       this.trail.push({ a: this.last, b: at, on: st.s > 0 });
       if (this.trail.length > 6000) this.trail.splice(0, 1000);
     }
     this.last = st.connected ? at : null;
-    this.changed('status');
+    this.changed(open ? 'view' : 'status');
   }
   private baseOf(e: Entry) { return e.here ? '/burn-api/' : `/burn-api/m/${e.id}/`; }
   /** Keep an eye on the engravers that are not the picked one, so all of them can be seen (and stopped) from one place. */
@@ -229,10 +243,44 @@ export class Engravers {
     }
     if (this.pressing) return;      // rebuilding now would swallow the click (it matters most for Stop)
     if (document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement)) return;   // typing where to send the head
-    this.renderOne(host);
+    if (this.view === 'monitor' && this.cur && this.status) this.renderMonitor(host); else this.renderOne(host);
     this.renderOthers(host);
     const key = this.list.map((e) => e.id + this.brief(this.statusOf(e)).text + (e.id === this.cur?.id)).join('|');
     if (key !== this.pickerKey) { this.pickerKey = key; this.changed('picker'); }
+  }
+  /** Monitor: the burn being watched. Only Pause / Resume and Stop, progress, and the trail's Clear. */
+  private renderMonitor(host: HTMLElement) {
+    const s = this.status!, m = this.machine, local = this.local, j = s.job;
+    host.replaceChildren();
+    const state = !s.connected ? 'Not connected' : j.paused ? 'Paused' : j.running ? 'Burning' : s.state === 'Alarm' ? 'Alarm' : j.result ? j.result.replace(/\.$/, '') : s.state === 'Idle' ? 'Ready' : s.state;
+    const cls = !s.connected || s.state === 'Alarm' ? 'error' : j.paused || s.state === 'Hold' ? 'paused' : j.running ? 'printing' : 'ready';
+    const head = h('div', { class: 'bn-head' }, h('i', { class: 'bn-dot' }), h('b', {}, m.name), s.sim ? h('span', { class: 'bn-sim' }, 'pretend') : null, h('span', { class: `pill ${cls}` }, state));
+    (head.firstChild as HTMLElement).style.background = m.color;
+    host.append(head);
+    const active = j.running || j.paused, pct = j.lines && (active || j.result) ? Math.round(j.done / j.lines * 100) : 0;
+    const left = active && j.est > j.elapsed ? j.est - j.elapsed : 0;
+    const bar = h('div', { class: 'bn-bar' }, h('i', {})); (bar.firstChild as HTMLElement).style.width = `${pct}%`;
+    const row = (k: string, v: string) => h('div', {}, h('span', {}, k), h('b', {}, v));
+    host.append(h('div', { class: 'bn-mon-job' }, h('div', { class: 'bn-mon-name' }, j.name || 'Nothing loaded'), h('div', { class: 'bn-mon-pct' }, `${pct}%`), bar,
+      h('div', { class: 'bn-sum' },
+        row('Time so far', j.elapsed ? clock(j.elapsed) : '–'),
+        row('Time left', left ? `about ${clock(left)}` : active ? 'nearly done' : '–'),
+        row('Head', s.connected ? `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}` : '–'),
+        row('Laser', s.connected ? `${Math.round(s.s / (m.maxS || 1000) * 100)}%` : '–'))));
+    const b = (label: string, tip: string, on: boolean, fn: () => void, c: string) => h('button', { class: `bn-b ${c}`, title: tip, disabled: !on, onclick: fn }, label);
+    host.append(h('div', { class: 'bn-run two' },
+      j.paused ? b('Resume', local ? 'Carry on with the burn' : `Resume is pressed at ${m.name}'s own computer`, local && s.connected, () => this.act('resume'), 'go')
+        : b('Pause', 'Pause: the laser goes out and the head waits. Works from anywhere', s.connected && j.running, () => this.act('pause'), 'warn'),
+      b('Stop', 'Stop now: the laser goes out and the job is dropped. Works from anywhere', s.connected, () => this.act('stop'), 'stop')));
+    host.append(h('div', { class: 'bn-mon-foot' },
+      h('button', { class: 'btn sm ghost', title: 'Wipe the lines that show where the head has been', disabled: !this.trail.length, onclick: () => this.clearTrail() }, 'Clear trail'),
+      h('button', { class: 'btn sm ghost', title: 'Back to the drawing tools', onclick: () => this.setView('design') }, 'Back to Design')));
+    const notes: string[] = [];
+    if (s.message) notes.push(s.message);
+    if (j.paused && !local) notes.push(`Paused. Resume is pressed at ${m.name}'s own computer.`);
+    if (!active && !j.result) notes.push('No burn is running. One shows here by itself when it starts.');
+    else if (!active && !this.sheetIsJob()) notes.push('The burn was made from a different design than the one open here, so only its trail is shown.');
+    for (const n of notes) host.append(h('p', { class: 'ds-note bn-note' }, n));
   }
   /** The other engravers, under the picked one's controls: progress, Pause and Stop without switching. */
   private renderOthers(host: HTMLElement) {
@@ -341,7 +389,7 @@ export class Engravers {
     const ready = this.matches(sh.fp), loaded = j.lines > 0;
     const other = loaded && !ready && !sh.empty && !j.running && !j.paused;     // something else is loaded, and there is art here too
     const goBtn = j.paused ? btn('Resume', 'Carry on with the burn', local && s.connected, () => this.act('resume'), 'go')
-      : j.running ? btn('Burning…', 'A burn is running', false, () => undefined, 'go')
+      : j.running ? btn('In progress', `"${j.name}" is burning on ${m.name}. Click to watch it in Monitor`, true, () => this.setView('monitor'), 'go prep')
       : this.preparing ? btn('Preparing…', 'Working out the job', false, () => undefined, 'go')
       : ready || (loaded && sh.empty) ? btn('Start', `Start burning "${j.name}"`, local && idle, () => this.act('start'), 'go')
       : (() => { const b = btn('Prepare', 'Work out the job from what is on the sheet and load it on this engraver. Nothing moves yet; the button then becomes Start', s.connected && idle && !sh.empty, () => this.doPrepare(), 'go prep'); if (sh.empty) b.title = 'Put something on the sheet first'; else if (s.connected && idle) b.title = b.title.replace(`. ${only}.`, ''); return b; })();
