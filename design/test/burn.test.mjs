@@ -128,6 +128,11 @@ test('fits: says when something reaches past the bed, ignores layers that are of
   assert.match(fits(d, M), /One object reaches past the edge of Test's bed \(300 × 200 mm\)/);
   d.layers[0].on = false;
   assert.equal(fits(d, M), '');
+  // an engraver whose zero is on its switches: keep clear of that corner (object box x 40..60, y 35..45 drawn)
+  const e = newDesign('e'); e.objs.push(obj({ layer: e.layers[0].id }));
+  assert.equal(fits(e, { ...M, origin: 'rear-left', edgeX: 6, edgeY: 6 }), '');
+  assert.match(fits(e, { ...M, origin: 'rear-left', edgeX: 6, edgeY: 36 }), /too close to Test's zero corner/);
+  assert.equal(fits(e, { ...M, origin: 'front-left', edgeX: 6, edgeY: 36 }), '');     // from the front it is 155 mm away
 });
 
 test('a saved design is made safe when read back', () => {

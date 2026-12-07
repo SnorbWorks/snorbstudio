@@ -58,10 +58,11 @@ export interface Machine {
   origin: Origin;
   maxS: number; maxFeed: number; jogFeed: number; firePct: number;
   homing: number; port: string; baud: number;
+  edgeX: number; edgeY: number;   // how close the head may come to the zero corner (some engravers' zero is on the switches)
 }
 
 export const DEFAULT_MACHINE: Machine = { id: '', name: 'No engraver', color: '#d9a3d8', width: 400, height: 400, origin: 'front-left',
-  maxS: 1000, maxFeed: 6000, jogFeed: 3000, firePct: 1, homing: 0, port: '', baud: 115200 };
+  maxS: 1000, maxFeed: 6000, jogFeed: 3000, firePct: 1, homing: 0, port: '', baud: 115200, edgeX: 0, edgeY: 0 };
 
 export const LAYER_COLORS = ['#1f1f1f', '#2f6fde', '#d6392e', '#2e9a4f', '#c9861a', '#8a45c7', '#12a3a8', '#d1458c'];
 
@@ -217,12 +218,17 @@ export function toMachine(m: Pick<Machine, 'width' | 'height' | 'origin'>, [x, y
 export const fromMachine = toMachine;   // the same flip both ways
 
 /** What does not fit the bed, in words; '' when all is well. */
-export function fits(d: Design, m: Pick<Machine, 'width' | 'height' | 'name'>): string {
+export function fits(d: Design, m: Pick<Machine, 'width' | 'height' | 'name'> & Partial<Pick<Machine, 'origin' | 'edgeX' | 'edgeY'>>): string {
   const burnt = d.objs.filter((o) => layerOf(d, o).on);
   const b = boxOf(burnt);
   if (!b) return '';
   const over = burnt.filter((o) => { const [x0, y0, x1, y1] = box(o); return x0 < -0.01 || y0 < -0.01 || x1 > m.width + 0.01 || y1 > m.height + 0.01; });
-  return over.length ? `${over.length === 1 ? 'One object reaches' : `${over.length} objects reach`} past the edge of ${m.name}'s bed (${fmt(m.width)} × ${fmt(m.height)} mm).` : '';
+  if (over.length) return `${over.length === 1 ? 'One object reaches' : `${over.length} objects reach`} past the edge of ${m.name}'s bed (${fmt(m.width)} × ${fmt(m.height)} mm).`;
+  const ex = m.edgeX || 0, ey = m.edgeY || 0;
+  if (!ex && !ey) return '';
+  const mm = { width: m.width, height: m.height, origin: m.origin || 'front-left' } as Machine;
+  const near = burnt.filter((o) => { const [x0, y0, x1, y1] = box(o), a = toMachine(mm, [x0, y0]), c = toMachine(mm, [x1, y1]); return Math.min(a[0], c[0]) < ex - 0.01 || Math.min(a[1], c[1]) < ey - 0.01; });
+  return near.length ? `${near.length === 1 ? 'One object is' : `${near.length} objects are`} too close to ${m.name}'s zero corner: keep ${fmt(ex)} mm clear in X and ${fmt(ey)} mm in Y (the shaded strips).` : '';
 }
 export const layerOf = (d: Design, o: Obj): Layer => d.layers.find((l) => l.id === o.layer) || d.layers[0];
 

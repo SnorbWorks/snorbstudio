@@ -52,7 +52,7 @@ c, h = call(LOCAL, 'here', headers={'X-Forwarded-For': '1.2.3.4'}); check(not h[
 # --- machine settings: local only, cleaned
 c, r = call(REMOTE, 'machine', 'PUT', b'{"name":"Hacked"}'); check(c == 403, 'settings refused from elsewhere', r)
 call(LOCAL, 'disconnect', 'POST')
-c, r = call(LOCAL, 'machine', 'PUT', json.dumps({'name': 'Test Laser', 'color': '#55aaff', 'port': 'SIMx30', 'width': 300, 'height': 200, 'origin': 'front-left', 'maxS': 1000, 'firePct': 50, 'id': 'nope', 'homing': 0}).encode())
+c, r = call(LOCAL, 'machine', 'PUT', json.dumps({'name': 'Test Laser', 'color': '#55aaff', 'port': 'SIMx30', 'width': 300, 'height': 200, 'origin': 'front-left', 'maxS': 1000, 'firePct': 50, 'id': 'nope', 'homing': 0, 'edgeX': 0, 'edgeY': 0}).encode())
 m = r['machine']; check(c == 200 and m['name'] == 'Test Laser' and m['width'] == 300 and m['firePct'] == 5 and m['id'] != 'nope', 'settings saved; fire power capped at 5%; id kept', m)
 c, r = call(LOCAL, 'machine'); check('SIM' in r['ports'], 'ports listed', r['ports'])
 
@@ -136,6 +136,28 @@ check(call(LOCAL, 'home', 'POST')[0] == 400, 'home refused when the machine has 
 
 # --- laser mode off blocks a start
 c, r = call(LOCAL, 'start', 'POST'); check(c == 200, 'start works with laser mode on'); call(LOCAL, 'stop', 'POST'); wait(lambda s: not s['job']['running'] and s['state'] == 'Idle', 6, 'stopped')
+
+# --- an engraver whose zero is on its switches: stay clear of the zero corner
+time.sleep(2); print('  (state after the stop: %s)' % status()['state']); r_ = call(LOCAL, 'unlock', 'POST'); time.sleep(1); print('  (unlock: %s -> %s)' % (r_, status()['state']))     # stopping mid-move leaves the engraver in an alarm
+call(LOCAL, 'machine', 'PUT', b'{"edgeX":6,"edgeY":6}')
+c, r = job('G0 X2 Y20\nG1 X30 Y20 S100 F600\n'); check(c == 400 and 'zero corner' in r.get('message', ''), 'a job too close to the zero corner is refused', r)
+c, r = job('G0 X10 Y20\nG1 X30 Y20 S100 F600\n'); check(c == 200, 'a job clear of the corner is taken', r)
+call(LOCAL, 'move?x=0&y=0', 'POST'); time.sleep(0.5); wait(lambda s: s['state'] == 'Idle', 10, 'moved')
+s_ = status(); check(abs(s_['x'] - 6) < 0.01 and abs(s_['y'] - 6) < 0.01, 'a move to zero stops at the keep-clear line', (s_['x'], s_['y']))
+call(LOCAL, 'machine', 'PUT', b'{"edgeX":0,"edgeY":0}')
+
+# --- with homing switches the sheet is the bed: zero cannot be moved, and a shifted zero stops a burn
+call(LOCAL, 'move?x=40&y=30', 'POST'); time.sleep(0.5); wait(lambda s: s['state'] == 'Idle', 10, 'moved')
+call(LOCAL, 'zero', 'POST'); time.sleep(1.2)                      # no homing yet: allowed, and shifts zero
+call(LOCAL, 'machine', 'PUT', b'{"homing":1}')
+c, r = call(LOCAL, 'zero', 'POST'); check(c == 400 and 'homing' in r.get('message', ''), 'set zero is refused on an engraver that homes', r)
+job('G0 X10 Y20\nG1 X30 Y20 S100 F600\n')
+c, r = call(LOCAL, 'start', 'POST'); check(c == 400 and 'shifted' in r.get('message', ''), 'a burn will not start while zero is shifted', r)
+call(LOCAL, 'home', 'POST'); time.sleep(1.5); wait(lambda s: s['state'] == 'Idle', 15, 'homed')
+time.sleep(1.5)
+c, r = call(LOCAL, 'start', 'POST'); check(c == 200, 'after Home the burn starts', r); call(LOCAL, 'stop', 'POST'); wait(lambda s: not s['job']['running'] and s['state'] == 'Idle', 6, 'stopped')
+call(LOCAL, 'unlock', 'POST'); time.sleep(0.5)
+call(LOCAL, 'machine', 'PUT', b'{"homing":0}')
 
 # --- disconnect / page relay
 c, r = call(REMOTE, 'disconnect', 'POST'); check(c == 403, 'disconnect refused from elsewhere')

@@ -478,6 +478,7 @@
 .bn-grid10 { stroke: #dcdfe6; }
 .bn-grid2 { stroke: #c3c7d1; }
 .bn-grid100 { stroke: #9ea3b0; }
+.bn-keepout { fill: rgba(226, 87, 43, .13) !important; stroke: none; }
 .bn-zero { fill: none; stroke: #b04aa5; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .bn-zero-dot { fill: #b04aa5; }
 .bn-bedname { fill: #7b7d86; font-family: ui-sans-serif, system-ui, sans-serif; }

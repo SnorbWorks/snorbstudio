@@ -181,13 +181,13 @@ export class Engravers {
     const pad = h('div', { class: 'bn-pad' },
       h('span'), btn(svgb('M12 19V5M5 12l7-7 7 7'), `Back ${this.step} mm`, canMove, jog(0, -1)), h('span'),
       btn(svgb('M19 12H5M12 5l-7 7 7 7'), `Left ${this.step} mm`, canMove, jog(-1, 0)),
-      btn(svgb('M4 11l8-7 8 7M6 10v9h12v-9'), m.homing ? 'Home: find the switches' : 'Go to zero', local && s.connected && !s.job.running && (m.homing ? s.state === 'Idle' || s.state === 'Alarm' : idle), () => this.act(m.homing ? 'home' : 'move?x=0&y=0')),
+      btn(svgb('M4 11l8-7 8 7M6 10v9h12v-9'), m.homing ? 'Home: find the switches' : 'Go to zero', local && s.connected && !s.job.running && (m.homing ? s.state === 'Idle' || s.state === 'Alarm' : idle), () => this.act(m.homing ? 'home' : `move?x=${m.edgeX}&y=${m.edgeY}`)),
       btn(svgb('M5 12h14M12 5l7 7-7 7'), `Right ${this.step} mm`, canMove, jog(1, 0)),
       h('span'), btn(svgb('M12 5v14M5 12l7 7 7-7'), `Forward ${this.step} mm`, canMove, jog(0, 1)), h('span'));
     const steps = h('div', { class: 'ds-seg bn-steps', title: 'How far each arrow press moves the head' },
       ...[0.1, 1, 10, 50].map((v) => h('button', { class: this.step === v ? 'active' : '', onclick: () => { this.step = v; this.changed('status'); } }, `${v}`)));
     const side = h('div', { class: 'bn-side-btns' }, steps,
-      btn('Set zero here', 'Call the spot the head is on zero (for an engraver with no homing switches: move the head to its zero corner first)', local && idle, () => this.act('zero')),
+      m.homing ? null : btn('Set zero here', 'Call the spot the head is on zero (for an engraver with no homing switches: move the head to its zero corner first)', local && idle, () => this.act('zero')),
       btn('Frame', 'Trace the edge of the loaded job with the laser off, to check it sits where you want', local && idle && s.job.lines > 0, () => this.act('frame')),
       btn(s.firing ? 'Laser off' : 'Fire', `Light the laser faintly (${fmt(m.firePct)}%) to see where it points; it goes out by itself after 15 seconds`, local && (idle || s.firing), () => this.act(`fire?on=${s.firing ? 0 : 1}`), s.firing ? 'hot' : ''),
       s.state === 'Alarm' ? btn('Unlock', 'Clear the alarm', local, () => this.act('unlock'), 'warn') : null);
@@ -276,7 +276,9 @@ export class Engravers {
     host.append(h('label', { class: 'bn-check', title: 'Tick this if the engraver has switches it can find its zero corner with. Without them, move the head to the corner yourself and press Set zero here.' }, homing, 'Has homing switches'));
     host.append(field('Top power (S)', 'maxS', '', 'The number the engraver takes as 100% power (GRBL setting $30)'),
       field('Top speed', 'maxFeed', 'mm/min', 'Nothing is sent faster than this'), field('Move speed', 'jogFeed', 'mm/min', 'For the arrow buttons and framing'),
-      field('Test fire', 'firePct', '%', 'How faint the Fire button is (never more than 5%)'));
+      field('Test fire', 'firePct', '%', 'How faint the Fire button is (never more than 5%)'),
+      field('Keep clear, X', 'edgeX', 'mm', 'How close the head may come to the zero corner, side to side. Where the head rests after homing is the usual number: on some engravers zero itself is on the switch'),
+      field('Keep clear, Y', 'edgeY', 'mm', 'How close the head may come to the zero corner, front to back'));
     // what the engraver itself reports
     if (s.connected && s.travel[0] > 0) {
       const differs = Math.abs(s.travel[0] - m.width) > 0.5 || Math.abs(s.travel[1] - m.height) > 0.5 || (s.grblMaxS > 0 && s.grblMaxS !== m.maxS);

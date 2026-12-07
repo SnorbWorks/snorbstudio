@@ -41,9 +41,9 @@ namespace SnorbBurn {
 #if !NOSERIAL
   public class SerialLink : ILink {
     SerialPort p;
-    public SerialLink(string name, int baud) {
+    public SerialLink(string name, int baud, bool dtr) {
       p = new SerialPort(name, baud, Parity.None, 8, StopBits.One);
-      p.ReadTimeout = 100; p.WriteTimeout = 2000; p.DtrEnable = true; p.RtsEnable = true;
+      p.ReadTimeout = 100; p.WriteTimeout = 2000; p.DtrEnable = dtr; p.RtsEnable = dtr;
     }
     public void Open() { p.Open(); }
     public void Close() { try { p.Close(); } catch (Exception) { } }
@@ -175,6 +175,7 @@ namespace SnorbBurn {
       if (jog) u = u.Substring(3);
       else if (u.StartsWith("$")) { Out("error:3"); return; }
       if (alarm) { Out("error:9"); return; }
+      if (u == "G92.1") { ox = 0; oy = 0; Out("ok"); return; }
       bool a = abs, hasX = false, hasY = false, g92 = false, dwell = false; double x = 0, y = 0, p = 0;
       int mo = motion;
       foreach (Match w in Regex.Matches(u, @"([A-Z])\s*(-?\d*\.?\d+)")) {
@@ -215,14 +216,17 @@ namespace SnorbBurn {
     static readonly object S = new object();
     static Dictionary<string, string> cfg = new Dictionary<string, string>();
     static readonly string[] CFG_TEXT = { "id", "name", "color", "port", "origin" };
-    static readonly string[] CFG_NUM = { "baud", "width", "height", "maxS", "maxFeed", "jogFeed", "firePct", "homing" };
+    static readonly string[] CFG_NUM = { "baud", "width", "height", "maxS", "maxFeed", "jogFeed", "firePct", "homing", "edgeX", "edgeY", "dtr" };
 
     static void Defaults() {
       Dictionary<string, string> d = new Dictionary<string, string>();
       d["id"] = Guid.NewGuid().ToString("N").Substring(0, 10);
       d["name"] = Environment.MachineName; d["color"] = "#d9a3d8"; d["port"] = ""; d["origin"] = "front-left";
       d["baud"] = "115200"; d["width"] = "400"; d["height"] = "400"; d["maxS"] = "1000"; d["maxFeed"] = "6000";
-      d["jogFeed"] = "3000"; d["firePct"] = "1"; d["homing"] = "0";
+      // edgeX/edgeY: how close the head may come to the zero corner. On some engravers zero is right on the
+      // homing switches (they sit a few mm away after homing), and going there trips an alarm.
+      // dtr: LightBurn leaves the DTR line off for these boards, so this does too unless told otherwise.
+      d["jogFeed"] = "3000"; d["firePct"] = "1"; d["homing"] = "0"; d["edgeX"] = "0"; d["edgeY"] = "0"; d["dtr"] = "0";
       foreach (KeyValuePair<string, string> kv in d) if (!cfg.ContainsKey(kv.Key)) cfg[kv.Key] = kv.Value;
     }
     static string CfgFile() { return Path.Combine(baseDir, "machine.json"); }
@@ -268,7 +272,8 @@ namespace SnorbBurn {
           if (k == "maxS") v = Math.Max(1, Math.Min(100000, v));
           if (k == "maxFeed" || k == "jogFeed") v = Math.Max(10, Math.Min(60000, v));
           if (k == "firePct") v = Math.Max(0.1, Math.Min(5, v));     // the test fire stays faint, whatever is typed
-          if (k == "homing") v = v != 0 ? 1 : 0;
+          if (k == "homing" || k == "dtr") v = v != 0 ? 1 : 0;
+          if (k == "edgeX" || k == "edgeY") v = Math.Max(0, Math.Min(50, v));
           if (k == "baud") v = Math.Max(1200, Math.Min(2000000, Math.Round(v)));
           cfg[k] = N(v);
         }
@@ -334,7 +339,7 @@ namespace SnorbBurn {
         if (port.ToUpperInvariant().StartsWith("SIM")) { double f = Num(port.Substring(3).TrimStart('x', 'X')); sm = new SimLink(f > 0 ? f : 1); l = sm; }
         else {
 #if !NOSERIAL
-          l = new SerialLink(port, (int)Cn("baud"));
+          l = new SerialLink(port, (int)Cn("baud"), Cn("dtr") != 0);
 #else
           return Err("This build has no COM ports; use SIM.");
 #endif
@@ -492,8 +497,8 @@ namespace SnorbBurn {
     /// its zero or its way of counting, and cannot go off the bed or over the top power.</summary>
     static string Check(string text, out List<string> lines, out double[] box, out double maxS) {
       lines = new List<string>(); box = new double[] { 1e9, 1e9, -1e9, -1e9 }; maxS = 0;
-      double w, h, top;
-      lock (S) { w = Cn("width"); h = Cn("height"); top = Cn("maxS"); }
+      double w, h, top, ex, ey;
+      lock (S) { w = Cn("width"); h = Cn("height"); top = Cn("maxS"); ex = Cn("edgeX"); ey = Cn("edgeY"); }
       int no = 0; bool burnt = false; double x = 0, y = 0;
       foreach (string raw in text.Split('\n')) {
         no++;
@@ -519,10 +524,12 @@ namespace SnorbBurn {
       }
       if (lines.Count == 0 || box[0] > box[2]) return "The job is empty.";
       if (!burnt) return "The job never turns the laser on.";
+      if (box[0] >= -0.01 && box[1] >= -0.01 && (box[0] < ex - 0.01 || box[1] < ey - 0.01))
+        return "The job comes closer to the zero corner than this engraver allows (X " + N(ex) + ", Y " + N(ey) + " mm): it starts at " + N(box[0]) + ", " + N(box[1]) + ".";
       if (box[0] < -0.01 || box[1] < -0.01 || box[2] > w + 0.01 || box[3] > h + 0.01)
         return "The job does not fit this engraver's bed (" + N(w) + " x " + N(h) + " mm). It reaches from " + N(box[0]) + ", " + N(box[1]) + " to " + N(box[2]) + ", " + N(box[3]) + ".";
       if (maxS > top + 0.01) return "The job asks for more power (S" + N(maxS) + ") than this engraver's top (S" + N(top) + ").";
-      lines.Add("M5"); lines.Add("G0X0Y0");
+      lines.Add("M5"); lines.Add("G0X" + N(ex) + "Y" + N(ey));      // back to where it rests after homing
       return "";
     }
     static string TakeJob(string name, string text, string est, bool save) {
@@ -572,6 +579,9 @@ namespace SnorbBurn {
       lock (S) {
         string r = Ready(true); if (r.Length > 0) return Err(r);
         if (job.Count == 0) return Err("No job is loaded.");
+        // the sheet is the bed: with homing switches the engraver's zero must be exactly where homing put it
+        if (Cn("homing") != 0 && (Math.Abs(wcoX) > 0.005 || Math.Abs(wcoY) > 0.005))
+          return Err("The engraver's zero has been shifted by " + N(wcoX) + ", " + N(wcoY) + " mm (another program did this), so the burn would not land where the sheet shows. Press Home to put it back. If that does not clear it, the shift is saved inside the engraver.");
         List<string> lines; double[] box; double maxS;
         // the bed or the top power may have been changed since the job was loaded: check again
         string text = string.Join("\n", job.GetRange(0, job.Count - 2).ToArray());
@@ -611,7 +621,7 @@ namespace SnorbBurn {
         double wx = mx - wcoX, wy = my - wcoY, tx, ty;
         if (Query(q, "x").Length > 0 || Query(q, "y").Length > 0) { tx = Query(q, "x").Length > 0 ? Num(Query(q, "x")) : wx; ty = Query(q, "y").Length > 0 ? Num(Query(q, "y")) : wy; }
         else { tx = wx + Num(Query(q, "dx")); ty = wy + Num(Query(q, "dy")); }
-        tx = Math.Max(0, Math.Min(w, tx)); ty = Math.Max(0, Math.Min(h, ty));   // never off the bed
+        tx = Math.Max(Cn("edgeX"), Math.Min(w, tx)); ty = Math.Max(Cn("edgeY"), Math.Min(h, ty));   // never off the bed, never onto the switches
         todo.Enqueue("$J=G90G21X" + N(tx) + "Y" + N(ty) + "F" + N(f));
         return Msg("Moving to " + N(tx) + ", " + N(ty) + ".");
       }
@@ -623,10 +633,14 @@ namespace SnorbBurn {
         if (what == "home") {
           if (running) return Err("A burn is running.");
           if (Cn("homing") == 0) return Err("This engraver is set up without homing switches. Move the head to its corner and use Set zero here.");
-          todo.Enqueue("$H"); alarm = ""; message = ""; return Msg("Homing.");
+          // homing only tells the engraver where it is; any shifted zero left by another program is cleared with it
+          todo.Enqueue("$H"); todo.Enqueue("G92.1"); alarm = ""; message = ""; return Msg("Homing.");
         }
         string r = Ready(false); if (r.Length > 0) return Err(r);
-        if (what == "zero") { todo.Enqueue("G92X0Y0"); return Msg("This spot is now zero."); }
+        if (what == "zero") {
+          if (Cn("homing") != 0) return Err("This engraver finds its own zero by homing, and it is never moved: where the art is on the sheet is where it burns.");
+          todo.Enqueue("G92X0Y0"); return Msg("This spot is now zero.");
+        }
         if (what == "lasermode") { todo.Enqueue("$32=1"); todo.Enqueue("$$"); return Msg("Laser mode turned on."); }
         if (what == "frame") {
           if (job.Count == 0) return Err("No job is loaded.");

@@ -249,6 +249,10 @@ export function mount(root: HTMLElement, studio: Studio) {
     const d1 = fine && fine !== mid ? rule(fine, mid || block) : '';
     const dMid = mid && mid / k >= 4 ? rule(mid, block) : '';
     const d2 = rule(block, top), dTop = top ? rule(top, 0) : '';
+    // the strips by the zero corner the head must stay out of
+    const ex = m.edgeX || 0, ey = m.edgeY || 0;
+    if (ex > 0) gBed.append(sv('rect', { x: fx ? b.w - ex : 0, y: 0, width: ex, height: b.h, class: 'bn-keepout' }));
+    if (ey > 0) gBed.append(sv('rect', { x: 0, y: fy ? b.h - ey : 0, width: b.w, height: ey, class: 'bn-keepout' }));
     gBed.append(sv('path', { d: d1, class: 'bn-grid' }), sv('path', { d: dMid, class: 'bn-grid bn-grid10' }), sv('path', { d: d2, class: 'bn-grid bn-grid2' }), sv('path', { d: dTop, class: 'bn-grid bn-grid100' }));
     // the zero corner
     const z = toMachine(m, [0, 0]) as P2, zx = m.origin.endsWith('right') ? b.w : 0, zy = m.origin.startsWith('front') ? b.h : 0;
@@ -1119,7 +1123,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   const firstLook = () => { if (!fitted && svg.clientWidth > 0) { fitted = true; fit(); } };
   new ResizeObserver(() => { if (!svg.clientWidth) return; if (!fitted) firstLook(); else draw(); }).observe(svg);
   let bedSeen = '';
-  const origChanged = () => { const k = `${eng.bed.width}x${eng.bed.height}`; if (k !== bedSeen) { bedSeen = k; if (fitted) fit(); } };
+  const origChanged = () => { const k = `${eng.bed.width}x${eng.bed.height}x${eng.bed.origin}`; if (k !== bedSeen) { bedSeen = k; if (fitted) fit(); } };
   setInterval(origChanged, 500);
   for (const o of design.objs) picture(design, o.asset, () => draw());
   renderPanel(); eng.renderControls($('#bn-laser')); eng.renderPicker($('#bn-pick')); draw();

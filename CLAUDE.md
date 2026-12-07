@@ -239,6 +239,17 @@ run on Windows or a real laser.**
   The bridge also checks every job (plain moves and laser words only, inside
   the bed, within top power), refuses to start with GRBL laser mode off, caps
   test fire at 5% for 15 s. `bridge/burn/test_bridge.py` checks all of it.
+- **Owner rule: the sheet is the bed.** Where the art sits on the sheet is
+  exactly where it burns; homing only tells the engraver where it is. So on an
+  engraver with homing switches Set zero is refused, Home also clears any
+  shifted zero (`G92.1`), and Start is refused while a work offset is in force.
+- What the owner's two engravers reported (`bridge/burn/investigate/`, run on
+  each PC): GRBL 1.1h, CH340 at 115200, homing on (`$22=1`), laser mode on,
+  `$30=1000`, positive coordinates from the home corner, soft limits off. One
+  rests ~6 mm from zero after homing (its zero is on the switches), hence the
+  per-engraver **keep clear** margin (`edgeX`/`edgeY`): jobs and moves stay out
+  of it and a job ends there instead of at 0,0. LightBurn leaves DTR off for
+  them, so the bridge does too (`dtr` in machine.json).
 - **Office host** (`deploy/office_host.py`): keeps the list of engravers
   (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
   marked as forwarded so it never counts as local. The Pi has none of this:
