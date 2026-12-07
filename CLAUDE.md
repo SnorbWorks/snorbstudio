@@ -254,6 +254,12 @@ run on Windows or a real laser.**
   burn settings: Line / Fill / Picture, power %, speed, passes, line spacing.
   Text and pictures are scanned (canvas), outlines are traced; G-code uses
   `M4` (power follows speed). Debug handle: `window.__burn`.
+  Bar: File and Objects menus on the left, the name centred; under it a row
+  that follows the selection (reference-point dots, X/Y/W/H, line up, space
+  out, Group), mirrored with more detail in Properties. X/Y are measured at the
+  picked reference dot of the selection's box, from the engraver's zero corner.
+  Objects sharing `group` are picked, lined up and spaced as one. The sheet has
+  rulers; grid lines at 1 / 10 / 50 / 100 mm, each darker (owner's choice).
 - **Library** (owner: apart from SnorbCAD's): two shelves, Designs
   (`/studio-api/burn`) and Templates (`/studio-api/burntemplates`; opening one
   makes a copy).

@@ -26,6 +26,7 @@ export interface Obj {
   loops?: Outline[];         // path / svg: points in a 0..1 box, stretched over w x h
   text?: string; font?: string; bold?: boolean; italic?: boolean; align?: 'left' | 'center' | 'right';
   asset?: string;            // image: key into Design.assets
+  group?: string;            // objects sharing this are one group: picked and lined up as one
   name?: string;
 }
 
@@ -123,6 +124,41 @@ export function boxOf(objs: Obj[]): [number, number, number, number] | null {
   if (!objs.length) return null;
   const b = objs.map(box);
   return [Math.min(...b.map((v) => v[0])), Math.min(...b.map((v) => v[1])), Math.max(...b.map((v) => v[2])), Math.max(...b.map((v) => v[3]))];
+}
+/** The selection as units: each group counts as one, everything else by itself. In first-seen order. */
+export function unitsOf(objs: Obj[]): Obj[][] {
+  const out: Obj[][] = [], byGroup = new Map<string, Obj[]>();
+  for (const o of objs) {
+    if (!o.group) { out.push([o]); continue; }
+    let u = byGroup.get(o.group);
+    if (!u) { u = []; byGroup.set(o.group, u); out.push(u); }
+    u.push(o);
+  }
+  return out;
+}
+/** A point of a box: ref [0..1, 0..1] from its left/top. */
+export function refPoint(b: number[], ref: P2): P2 { return [b[0] + (b[2] - b[0]) * ref[0], b[1] + (b[3] - b[1]) * ref[1]]; }
+/**
+ * Space things out along one axis. `spans` are each thing's [low, high]; the answer is how far to
+ * move each (same order). By centres or by the gaps between them; evenly between the outermost two,
+ * or `step` mm apart starting from the lowest one.
+ */
+export function spread(spans: [number, number][], by: 'centre' | 'gap', step?: number): number[] {
+  const n = spans.length, out = new Array(n).fill(0);
+  if (n < 2 || (step == null && n < 3)) return out;
+  const mid = (a: [number, number]) => (a[0] + a[1]) / 2;
+  const order = spans.map((_, i) => i).sort((a, b) => mid(spans[a]) - mid(spans[b]));
+  const first = spans[order[0]], last = spans[order[n - 1]];
+  if (by === 'centre') {
+    const d = step ?? (mid(last) - mid(first)) / (n - 1);
+    order.forEach((i, k) => { out[i] = mid(first) + d * k - mid(spans[i]); });
+  } else {
+    const sizes = order.reduce((a, i) => a + spans[i][1] - spans[i][0], 0);
+    const gap = step ?? (last[1] - first[0] - sizes) / (n - 1);
+    let at = first[0];
+    for (const i of order) { out[i] = at - spans[i][0]; at += spans[i][1] - spans[i][0] + gap; }
+  }
+  return out;
 }
 export function hit(o: Obj, p: P2, slack = 0): boolean {
   const [u, v] = unplace(o, p);

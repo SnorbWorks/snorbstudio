@@ -1,7 +1,7 @@
 // SnorbBurn: the design on the bed, the engraver's own coordinates, and the G-code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_MACHINE, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, toMachine, unplace } from './build/burn/model.mjs';
+import { DEFAULT_MACHINE, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './build/burn/model.mjs';
 
 const M = { ...DEFAULT_MACHINE, name: 'Test', width: 300, height: 200, maxS: 1000, maxFeed: 6000 };
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -137,4 +137,26 @@ test('a saved design is made safe when read back', () => {
   assert.equal(d.layers[0].power, 100); assert.equal(d.layers[0].speed, 10); assert.equal(d.layers[0].passes, 1);
   assert.throws(() => readDesign({ nope: 1 }));
   assert.equal(clock(3725), '1 h 02 min'); assert.equal(clock(75), '1 min 15 s'); assert.equal(clock(9), '9 s');
+});
+
+test('groups count as one; a reference point of a box', () => {
+  const a = obj({ id: 'a', group: 'g' }), b = obj({ id: 'b' }), c = obj({ id: 'c', group: 'g' });
+  assert.deepEqual(unitsOf([a, b, c]).map((u) => u.map((o) => o.id)), [['a', 'c'], ['b']]);
+  assert.deepEqual(refPoint([10, 20, 50, 40], [0, 0]), [10, 20]);
+  assert.deepEqual(refPoint([10, 20, 50, 40], [0.5, 1]), [30, 40]);
+  // a saved group survives being read back
+  const d = readDesign({ objs: [a, c], layers: [{ id: 'L' }] });
+  assert.equal(d.objs[0].group, 'g');
+});
+
+test('spreading out: by centres or by gaps, evenly or a set distance apart', () => {
+  // three things 10, 20 and 10 wide; the outer two stay, the middle one moves
+  const spans = [[0, 10], [12, 32], [90, 100]];
+  assert.deepEqual(spread(spans, 'centre'), [0, 28, 0]);          // centres 5, 50, 95
+  assert.deepEqual(spread(spans, 'gap'), [0, 28, 0]);             // gaps of 30: 0-10, 40-60, 90-100
+  assert.deepEqual(spread([[0, 10], [12, 32], [50, 60]], 'gap'), [0, 8, 0]);    // gaps of 10: 0-10, 20-40, 50-60
+  // a set distance: starts from the lowest, in order of position whatever the order given
+  assert.deepEqual(spread([[50, 60], [0, 10], [12, 32]], 'gap', 5), [-10, 0, 3]);
+  assert.deepEqual(spread([[0, 10], [12, 32]], 'centre', 40), [0, 23]);
+  assert.deepEqual(spread([[0, 10], [12, 32]], 'centre'), [0, 0]);              // two things: nothing to even out
 });

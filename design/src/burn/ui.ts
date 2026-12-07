@@ -2,7 +2,7 @@
 // (no gears or holes); a Properties box that follows what is selected; the laser's controls
 // where SnorbCAD has its 3D view; and a library of its own (Designs and Templates).
 import { Chunk, Design, Layer, Mode, Obj, Outline, P2, Shade, box, boxOf, buildJob, clock, corners, fits, fmt as num, fromOutlines, hit, layerOf, LAYER_COLORS,
-  localOutlines, newDesign, newId, newLayer, outlines, place, readDesign, toMachine, unplace } from './model.js';
+  localOutlines, newDesign, newId, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './model.js';
 import { FONTS, loadPictures, picture, rasterise, textSpots, textLayout, textWidth, thumbnail, fontCss } from './raster.js';
 import { Engravers } from './machine.js';
 import { importDxf, importSvg } from '../cam/importers.js';
@@ -29,6 +29,8 @@ const ICONS: Record<string, string> = {
   right: ico('<path d="M20 3v18"/><rect x="5" y="6" width="12" height="4"/><rect x="10" y="14" width="7" height="4"/>'),
   top: ico('<path d="M3 4h18"/><rect x="6" y="7" width="4" height="12"/><rect x="14" y="7" width="4" height="7"/>'),
   vmiddle: ico('<path d="M3 12h18"/><rect x="6" y="5" width="4" height="14"/><rect x="14" y="8" width="4" height="8"/>'),
+  disth: ico('<path d="M3 4v16M21 4v16"/><rect x="6" y="8" width="3" height="8"/><rect x="15" y="8" width="3" height="8"/><rect x="10.5" y="8" width="3" height="8"/>'),
+  distv: ico('<path d="M4 3h16M4 21h16"/><rect x="8" y="6" width="8" height="3"/><rect x="8" y="15" width="8" height="3"/><rect x="8" y="10.5" width="8" height="3"/>'),
   bottom: ico('<path d="M3 20h18"/><rect x="6" y="5" width="4" height="12"/><rect x="14" y="10" width="4" height="7"/>'),
 };
 const TOOLS: { tool: Tool; key: string; tip: string }[] = [
@@ -43,22 +45,23 @@ const TOOLS: { tool: Tool; key: string; tip: string }[] = [
 
 const html = `
 <div class="ds-tools bn-tools">
-  <input class="ds-name" id="bn-name" title="Design name" spellcheck="false">
-  <div class="ds-seg">
-    <button id="bn-undo" title="Undo (⌘Z)">Undo</button>
-    <button id="bn-redo" title="Redo (⇧⌘Z)">Redo</button>
+  <div class="bn-left">
+    <button class="btn sm ghost bn-mbtn" id="bn-mfile" title="New, Library, Import, Save, Export">File ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="bn-mobj" title="Group, ungroup, duplicate, order…">Objects ▾</button>
+    <div class="ds-seg">
+      <button id="bn-undo" title="Undo (⌘Z)">Undo</button>
+      <button id="bn-redo" title="Redo (⇧⌘Z)">Redo</button>
+    </div>
   </div>
-  <button class="btn sm ghost" id="bn-new" title="Start a new design">New</button>
-  <button class="btn sm ghost" id="bn-open" title="Open a design or a template from the SnorbBurn library">Library…</button>
-  <button class="btn sm ghost" id="bn-import" title="Bring in a picture (JPG, PNG…) or a drawing (SVG, DXF)">Import…</button>
-  <button class="btn sm ghost" id="bn-save" title="Save in the SnorbBurn library: as a design, or as a template to start others from (⌘S)">Save…</button>
+  <input class="ds-name" id="bn-name" title="Design name" spellcheck="false">
+  <div class="bn-right">
+    <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
+    <div class="bn-pick" id="bn-pick" title="Which engraver this is for"></div>
+    <button class="btn primary" id="bn-send" title="Work out the job and load it on the picked engraver. Starting it is done at the engraver.">Send to engraver</button>
+  </div>
   <input type="file" id="bn-file" accept=".svg,.dxf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.snorbburn,image/*" multiple hidden>
-  <span class="cm-grow"></span>
-  <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
-  <div class="bn-pick" id="bn-pick" title="Which engraver this is for"></div>
-  <button class="btn sm ghost" id="bn-export" title="Save the job as a G-code file on this computer">Export G-code</button>
-  <button class="btn primary" id="bn-send" title="Work out the job and load it on the picked engraver. Starting it is done at the engraver.">Send to engraver</button>
 </div>
+<div class="bn-ctx" id="bn-ctx"></div>
 <div class="ds-body">
   <nav class="ds-toolbox" id="bn-tool">
     ${TOOLS.map((t) => `<button data-tool="${t.tool}" title="${t.tip}">${ICONS[t.tool]}</button>`).join('')}
@@ -117,6 +120,9 @@ export function mount(root: HTMLElement, studio: Studio) {
   let units: 'mm' | 'in' = (() => { try { return localStorage.getItem('studio.burn.units') === 'in' ? 'in' : 'mm'; } catch { return 'mm'; } })();
   let view = { x: -20, y: -20, w: 440, h: 440 };       // the part of the bed in view (mm)
   let estimate = '';
+  let ref: P2 = [0.5, 0.5];                            // which point of the selection X and Y are measured at (0..1 from its left / top)
+  let alignTo: 'sel' | 'bed' = 'sel';
+  try { const r = JSON.parse(localStorage.getItem('studio.burn.ref') || 'null'); if (Array.isArray(r) && r.length === 2) ref = [+r[0] || 0, +r[1] || 0]; } catch { /* ignore */ }
   const undo: string[] = [], redo: string[] = [];
   let pen: P2[] | null = null, penAt: P2 | null = null;
 
@@ -180,6 +186,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     root.querySelectorAll<HTMLElement>('[data-u]').forEach((b) => b.classList.toggle('active', b.dataset.u === units));
     root.querySelectorAll<HTMLElement>('#bn-tool [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
     root.querySelectorAll<HTMLElement>('#bn-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    renderCtx();
     svg.style.cursor = tool === 'select' ? 'default' : tool === 'zoom' ? 'zoom-in' : tool === 'text' ? 'text' : 'crosshair';
     status();
   }
@@ -238,8 +245,11 @@ export function mount(root: HTMLElement, studio: Studio) {
       for (let i = 1; i * step < b.h - 0.01; i++) { if (skip && Math.abs(i * step / skip - Math.round(i * step / skip)) < 1e-6) continue; const y = fy ? b.h - i * step : i * step; d += `M0 ${+y.toFixed(3)}H${b.w}`; }
       return d;
     };
-    const d1 = fine ? rule(fine, block) : '', d2 = rule(block, 0);
-    gBed.append(sv('path', { d: d1, class: 'bn-grid' }), sv('path', { d: d2, class: 'bn-grid bn-grid2' }));
+    const mid = units === 'in' ? 0 : 10, top = units === 'in' ? 0 : 100;
+    const d1 = fine && fine !== mid ? rule(fine, mid || block) : '';
+    const dMid = mid && mid / k >= 4 ? rule(mid, block) : '';
+    const d2 = rule(block, top), dTop = top ? rule(top, 0) : '';
+    gBed.append(sv('path', { d: d1, class: 'bn-grid' }), sv('path', { d: dMid, class: 'bn-grid bn-grid10' }), sv('path', { d: d2, class: 'bn-grid bn-grid2' }), sv('path', { d: dTop, class: 'bn-grid bn-grid100' }));
     // the zero corner
     const z = toMachine(m, [0, 0]) as P2, zx = m.origin.endsWith('right') ? b.w : 0, zy = m.origin.startsWith('front') ? b.h : 0;
     void z;
@@ -471,11 +481,12 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
     const o = topAt(p);
     if (o) {
-      if (ev.shiftKey) { if (sel.has(o.id)) sel.delete(o.id); else sel.add(o.id); }
-      else if (!sel.has(o.id)) sel = new Set([o.id]);
+      const mates = o.group ? design.objs.filter((x) => x.group === o.group).map((x) => x.id) : [o.id];
+      if (ev.shiftKey) { if (sel.has(o.id)) mates.forEach((i) => sel.delete(i)); else mates.forEach((i) => sel.add(i)); }
+      else if (!sel.has(o.id)) sel = new Set(mates);
       if (ev.altKey && sel.has(o.id)) {          // Option-drag: move a copy
         mark();
-        const copies = selected().map((x) => ({ ...clone(x), id: newId() }));
+        const copies = recopy(selected(), 0);
         design.objs.push(...copies); sel = new Set(copies.map((c) => c.id));
         drag = { kind: 'move', start: p, before: clone(copies), moved: false, marked: true };
       } else drag = { kind: 'move', start: p, before: clone(selected()), moved: false, marked: false };
@@ -572,6 +583,8 @@ export function mount(root: HTMLElement, studio: Studio) {
       if (d.moved) {
         const x0 = Math.min(p[0], d.start[0]), x1 = Math.max(p[0], d.start[0]), y0 = Math.min(p[1], d.start[1]), y1 = Math.max(p[1], d.start[1]);
         for (const o of design.objs) { const b = box(o); if (b[0] >= x0 && b[2] <= x1 && b[1] >= y0 && b[3] <= y1) sel.add(o.id); }
+        const gs = new Set(selected().map((o) => o.group).filter(Boolean));
+        for (const o of design.objs) if (o.group && gs.has(o.group)) sel.add(o.id);
       }
       draw(); renderPanel(); syncBar(); return;
     }
@@ -599,9 +612,18 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ the keyboard
 
   let clip: Obj[] = [];
+  /** Copies with ids of their own; copied groups become new groups, apart from the originals. */
+  const recopy = (src: Obj[], shift: number): Obj[] => {
+    const gm = new Map<string, string>();
+    return src.map((o) => {
+      const c = { ...clone(o), id: newId(), x: o.x + shift, y: o.y + shift };
+      if (c.group) { if (!gm.has(c.group)) gm.set(c.group, newId('g')); c.group = gm.get(c.group); }
+      return c;
+    });
+  };
   const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const del = () => { if (!sel.size) return; mark(); design.objs = design.objs.filter((o) => !sel.has(o.id)); sel = new Set(); changed(); };
-  const paste = (src: Obj[], shift: number) => { if (!src.length) return; mark(); const c = src.map((o) => ({ ...clone(o), id: newId(), x: o.x + shift, y: o.y + shift })); design.objs.push(...c); sel = new Set(c.map((o) => o.id)); changed(); };
+  const paste = (src: Obj[], shift: number) => { if (!src.length) return; mark(); const c = recopy(src, shift); design.objs.push(...c); sel = new Set(c.map((o) => o.id)); changed(); };
   window.addEventListener('keydown', (ev) => {
     if (!visible() || typing(ev.target) || document.querySelector('.ds-modal')) return;
     const cmd = ev.metaKey || ev.ctrlKey, key = ev.key.toLowerCase();
@@ -612,6 +634,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (cmd && key === 'c') { clip = clone(selected()); return; }
     if (cmd && key === 'x') { clip = clone(selected()); del(); return; }
     if (cmd && key === 'v') { ev.preventDefault(); paste(clip, 5); return; }
+    if (cmd && key === 'g') { ev.preventDefault(); if (ev.shiftKey) ungroup(); else group(); return; }
     if (cmd && key === 'd') { ev.preventDefault(); paste(selected(), 5); return; }
     if (cmd) return;
     if (ev.key === 'Escape') { if (pen) { pen = null; penAt = null; drawTemp(); } else if (tool !== 'select') { tool = 'select'; syncBar(); draw(); } else { sel = new Set(); draw(); renderPanel(); syncBar(); } return; }
@@ -633,7 +656,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ Properties (follows the selection)
 
   const field = (label: string, value: string, unit: string, set: (v: number) => void, tip = '', id = '') => {
-    const inp = el('input', { value, inputmode: 'decimal', id: id || undefined }) as HTMLInputElement;
+    const inp = el('input', { value, inputmode: 'decimal', 'data-f': id || undefined }) as HTMLInputElement;
     inp.addEventListener('change', () => { const v = parseFloat(inp.value.replace(',', '.')); if (isFinite(v)) set(v); else renderPanel(); });
     inp.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') inp.blur(); });
     return el('label', { class: 'ds-field', title: tip }, el('span', {}, label), inp, el('i', {}, unit));
@@ -641,24 +664,109 @@ export function mount(root: HTMLElement, studio: Studio) {
   const seg = <T extends string>(opts: [T, string][], cur: T, set: (v: T) => void) =>
     el('div', { class: 'ds-seg' }, ...opts.map(([v, label]) => el('button', { class: v === cur ? 'active' : '', onclick: () => set(v) }, label)));
   const edit = (fn: () => void) => { mark(); fn(); changed(); };
+  const group = () => { const s = selected(); if (unitsOf(s).length < 2) return; edit(() => { const g = newId('g'); for (const o of s) o.group = g; }); };
+  const ungroup = () => { const s = selected().filter((o) => o.group); if (s.length) edit(() => { for (const o of s) delete o.group; }); };
+  const toFront = () => { const s = selected(); if (s.length) edit(() => { design.objs = [...design.objs.filter((o) => !sel.has(o.id)), ...s]; }); };
+  const toBack = () => { const s = selected(); if (s.length) edit(() => { design.objs = [...s, ...design.objs.filter((o) => !sel.has(o.id))]; }); };
+  const selectAll = () => { sel = new Set(design.objs.map((o) => o.id)); tool = 'select'; draw(); renderPanel(); };
+  /** The 3 × 3 dots: which point of the selection X and Y are measured at (and which stays put when its size is typed). */
+  const refGrid = () => {
+    const g = el('div', { class: 'bn-ref', title: 'Which point of the selection X and Y are measured at.&#10;It also stays put when you type a new size.'.replace('&#10;', '\n') });
+    for (const v of [0, 0.5, 1]) for (const u of [0, 0.5, 1]) {
+      g.append(el('button', { class: ref[0] === u && ref[1] === v ? 'active' : '', onclick: () => { ref = [u, v]; try { localStorage.setItem('studio.burn.ref', JSON.stringify(ref)); } catch { /* ignore */ } renderPanel(); } }));
+    }
+    return g;
+  };
+  const setters = (s: Obj[]): Record<string, (v: number) => unknown> => ({
+    x: (v) => edit(() => moveTo(s, fromL(v), null)), y: (v) => edit(() => moveTo(s, null, fromL(v))),
+    w: (v) => v > 0 && edit(() => resizeTo(s, fromL(v), null)), h: (v) => v > 0 && edit(() => resizeTo(s, null, fromL(v))),
+    rot: (v) => edit(() => { s[0].rot = ((v % 360) + 360) % 360; }),
+  });
+  const ALIGNS: [string, string][] = [['left', 'Left edges'], ['hcenter', 'Centres, side to side'], ['right', 'Right edges'], ['top', 'Top edges'], ['vmiddle', 'Middles, up and down'], ['bottom', 'Bottom edges']];
+  const iconBtn = (icon: string, tip: string, fn: () => void, off = false) => { const b = el('button', { class: 'ds-ibtn', title: tip, disabled: off, onclick: fn }); b.innerHTML = icon; return b; };
+  const alignBtns = (s: Obj[]) => { const toBed = unitsOf(s).length < 2 || alignTo === 'bed'; return ALIGNS.map(([how, tip]) => iconBtn(ICONS[how], `${tip}${toBed ? ' of the bed' : ''}`, () => edit(() => align(s, how)))); };
+  const alignSeg = (s: Obj[]) => (unitsOf(s).length < 2 ? null : seg<'sel' | 'bed'>([['sel', 'to each other'], ['bed', 'to the bed']], alignTo, (v) => { alignTo = v; renderPanel(); }));
+  const DISTS: [string, string, 'h' | 'v', 'centre' | 'gap'][] = [
+    ['Centres evenly across', 'the outer two stay put', 'h', 'centre'], ['Centres evenly down', 'the outer two stay put', 'v', 'centre'],
+    ['Equal gaps across', 'the same space between each', 'h', 'gap'], ['Equal gaps down', 'the same space between each', 'v', 'gap']];
+
+  /** A drop-down under a button. */
+  function popup(anchor: HTMLElement, items: ([string, string, () => void, boolean?] | null)[]) {
+    const was = root.querySelector('.bn-menu'); was?.remove();
+    if (was && (was as HTMLElement).dataset.for === anchor.id) return;
+    const m = el('div', { class: 'bn-menu', 'data-for': anchor.id });
+    for (const it of items) {
+      if (!it) { m.append(el('hr')); continue; }
+      const [label, key, fn, off] = it;
+      m.append(el('button', { disabled: !!off, onclick: () => { m.remove(); fn(); } }, el('span', {}, label), el('kbd', {}, key)));
+    }
+    const r = anchor.getBoundingClientRect(), rr = root.getBoundingClientRect();
+    m.style.left = `${r.left - rr.left}px`; m.style.top = `${r.bottom - rr.top + 4}px`;
+    root.append(m);
+    const close = (ev: Event) => { if (m.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return; m.remove(); window.removeEventListener('pointerdown', close, true); };
+    window.addEventListener('pointerdown', close, true);
+  }
+
+  /** The row under the bar: follows the tool and what is selected. */
+  const HINTS: Record<Tool, string> = {
+    select: 'Click something to select it; drag a box round several; Shift-click for more. Drag to move, a corner to resize, the round handle to turn.',
+    rect: 'Rectangle: drag corner to corner. Shift keeps it square.', ellipse: 'Circle: drag corner to corner. Shift keeps it round.',
+    polygon: 'Polygon: drag out its size; set the sides on the right.', line: 'Pen: click for each corner. Click the first point to close the shape, or press Return to leave it open.',
+    text: 'Text: click where it goes, then type on the right.', zoom: 'Zoom: click to zoom in, Option-click to zoom out, drag a box to zoom to it.',
+  };
+  function renderCtx() {
+    const host = $('#bn-ctx');
+    // typing in one of its number boxes: leave the row alone (rebuilding would throw the cursor out), just refresh the numbers
+    if (document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement)) { liveFields(); return; }
+    host.replaceChildren();
+    const s = selected();
+    if (!s.length || tool !== 'select') { host.append(el('span', { class: 'ds-ctx-hint' }, HINTS[tool])); return; }
+    const g = geom(s), set = setters(s), us = unitsOf(s);
+    const numBox = (label: string, f: string, value: string, tip: string) => {
+      const inp = el('input', { class: 'ds-ctx-num', value, inputmode: 'decimal', 'data-f': f, title: tip }) as HTMLInputElement;
+      inp.addEventListener('change', () => { const v = parseFloat(inp.value.replace(',', '.')); if (isFinite(v)) set[f](v); else liveFields(); });
+      inp.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') inp.blur(); });
+      return el('label', { class: 'bn-cnum' }, el('span', {}, label), inp);
+    };
+    const where = "counted from the engraver's zero corner, at the dot picked on the left";
+    host.append(refGrid(), numBox('X', 'x', show(g.x), `X, ${where}`), numBox('Y', 'y', show(g.y), `Y, ${where}`), numBox('W', 'w', show(g.w), 'Width'), numBox('H', 'h', show(g.h), 'Height'));
+    if (s.length === 1) host.append(numBox('∠', 'rot', `${+s[0].rot.toFixed(2)}`, 'Turned, in degrees clockwise'));
+    host.append(el('span', { class: 'ds-ctx-hint' }, units), el('i', { class: 'bn-sep' }), el('div', { class: 'bn-igroup' }, ...alignBtns(s)));
+    const sg = alignSeg(s); host.append(sg || el('span', { class: 'ds-ctx-hint' }, 'to the bed'));
+    host.append(el('i', { class: 'bn-sep' }), el('div', { class: 'bn-igroup' },
+      iconBtn(ICONS.disth, 'Space the centres evenly across (3 or more; a group counts as one)', () => edit(() => distribute(s, 'h', 'centre')), us.length < 3),
+      iconBtn(ICONS.distv, 'Space the centres evenly up and down (3 or more; a group counts as one)', () => edit(() => distribute(s, 'v', 'centre')), us.length < 3)));
+    const more = el('button', { class: 'btn sm ghost bn-mbtn', id: 'bn-mdist', title: 'More ways to space things out; a set distance is in Properties', disabled: us.length < 3,
+      onclick: () => popup(more, DISTS.map(([label, note, dir, by]) => [label, note, () => edit(() => distribute(s, dir, by))])) }, 'Distribute ▾');
+    host.append(more);
+    if (us.length > 1 || s.some((o) => o.group)) host.append(el('i', { class: 'bn-sep' }),
+      el('button', { class: 'btn sm ghost', title: 'Group (⌘G): they are picked, moved and lined up as one', disabled: us.length < 2, onclick: group }, 'Group'),
+      el('button', { class: 'btn sm ghost', title: 'Ungroup (⇧⌘G)', disabled: !s.some((o) => o.group), onclick: ungroup }, 'Ungroup'));
+  }
   /** While dragging: keep the numbers in step without rebuilding the panel. */
   function liveFields() {
-    const s = selected(); if (!s.length || tab !== 'props') return;
-    const set = (id: string, v: string) => { const i = panel.querySelector<HTMLInputElement>(id); if (i && document.activeElement !== i) i.value = v; };
+    const s = selected(); if (!s.length) return;
+    const set = (f: string, v: string) => root.querySelectorAll<HTMLInputElement>(`input[data-f="${f}"]`).forEach((i) => { if (document.activeElement !== i) i.value = v; });
     const g = geom(s);
-    set('#bn-x', show(g.x)); set('#bn-y', show(g.y)); set('#bn-w', show(g.w)); set('#bn-h', show(g.h)); if (s.length === 1) set('#bn-rot', `${+s[0].rot.toFixed(2)}`);
+    set('x', show(g.x)); set('y', show(g.y)); set('w', show(g.w)); set('h', show(g.h)); if (s.length === 1) set('rot', `${+s[0].rot.toFixed(2)}`);
   }
-  /** Position (the centre, counted from the engraver's zero corner) and size of the selection. */
+  /** Where the selection is (its reference dot, counted from the engraver's zero corner) and its size. */
   function geom(s: Obj[]) {
-    if (s.length === 1) { const m = toMachine(eng.bed, [s[0].x, s[0].y]); return { x: m[0], y: m[1], w: s[0].w, h: s[0].h }; }
-    const b = boxOf(s)!, m = toMachine(eng.bed, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
-    return { x: m[0], y: m[1], w: b[2] - b[0], h: b[3] - b[1] };
+    const b = boxOf(s)!, m = toMachine(eng.bed, refPoint(b, ref)), one = s.length === 1;
+    return { x: m[0], y: m[1], w: one ? s[0].w : b[2] - b[0], h: one ? s[0].h : b[3] - b[1] };
   }
   function moveTo(s: Obj[], mx: number | null, my: number | null) {
     const g = geom(s), want = toMachine(eng.bed, [mx ?? g.x, my ?? g.y]), now = toMachine(eng.bed, [g.x, g.y]);
     for (const o of s) { o.x += want[0] - now[0]; o.y += want[1] - now[1]; }
   }
+  /** A typed size: the reference dot stays where it is. */
   function resizeTo(s: Obj[], w: number | null, hh: number | null) {
+    const a = refPoint(boxOf(s)!, ref);
+    resizeRaw(s, w, hh);
+    const b = refPoint(boxOf(s)!, ref);
+    for (const o of s) { o.x += a[0] - b[0]; o.y += a[1] - b[1]; }
+  }
+  function resizeRaw(s: Obj[], w: number | null, hh: number | null) {
     if (s.length === 1) {
       const o = s[0], keep = o.lock || o.kind === 'text';
       if (w != null) { const k = w / o.w; o.w = w; if (keep) o.h *= k; }
@@ -669,13 +777,21 @@ export function mount(root: HTMLElement, studio: Studio) {
     const b = boxOf(s)!, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, k = w != null ? w / (b[2] - b[0]) : hh! / (b[3] - b[1]);
     for (const o of s) { o.x = cx + (o.x - cx) * k; o.y = cy + (o.y - cy) * k; o.w *= k; o.h *= k; if (o.kind === 'text') setText(o); }
   }
+  /** Line up: several things to each other (a group moves as one), or to the bed; one thing always to the bed. */
   function align(s: Obj[], how: string) {
-    const b = boxOf(s)!;
-    for (const o of s) {
-      const ob = box(o);
-      if (how === 'left') o.x += b[0] - ob[0]; if (how === 'right') o.x += b[2] - ob[2]; if (how === 'hcenter') o.x += (b[0] + b[2]) / 2 - (ob[0] + ob[2]) / 2;
-      if (how === 'top') o.y += b[1] - ob[1]; if (how === 'bottom') o.y += b[3] - ob[3]; if (how === 'vmiddle') o.y += (b[1] + b[3]) / 2 - (ob[1] + ob[3]) / 2;
+    const us = unitsOf(s), toBed = us.length < 2 || alignTo === 'bed';
+    const b = toBed ? [0, 0, eng.bed.width, eng.bed.height] : boxOf(s)!;
+    for (const u of us) {
+      const ob = boxOf(u)!;
+      const dx = how === 'left' ? b[0] - ob[0] : how === 'right' ? b[2] - ob[2] : how === 'hcenter' ? (b[0] + b[2]) / 2 - (ob[0] + ob[2]) / 2 : 0;
+      const dy = how === 'top' ? b[1] - ob[1] : how === 'bottom' ? b[3] - ob[3] : how === 'vmiddle' ? (b[1] + b[3]) / 2 - (ob[1] + ob[3]) / 2 : 0;
+      for (const o of u) { o.x += dx; o.y += dy; }
     }
+  }
+  function distribute(s: Obj[], dir: 'h' | 'v', by: 'centre' | 'gap', step?: number) {
+    const us = unitsOf(s), k = dir === 'h' ? 0 : 1;
+    const d = spread(us.map((u) => { const b = boxOf(u)!; return [b[k], b[k + 2]] as [number, number]; }), by, step);
+    us.forEach((u, i) => u.forEach((o) => { if (k) o.y += d[i]; else o.x += d[i]; }));
   }
 
   function layerFields(l: Layer, host: HTMLElement) {
@@ -703,17 +819,18 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
     const one = s.length === 1 ? s[0] : null, g = geom(s);
     const kinds: Record<string, string> = { rect: 'Rectangle', ellipse: 'Circle', polygon: 'Polygon', path: 'Line', svg: 'Drawing', text: 'Text', image: 'Picture' };
-    panel.append(el('div', { class: 'ds-h' }, one ? `${kinds[one.kind]}${one.name ? `: ${one.name}` : ''}` : `${s.length} objects`));
-    panel.append(field('X', show(g.x), units, (v) => edit(() => moveTo(s, fromL(v), null)), "Its centre, counted from the engraver's zero corner", 'bn-x'),
-      field('Y', show(g.y), units, (v) => edit(() => moveTo(s, null, fromL(v))), "Its centre, counted from the engraver's zero corner", 'bn-y'),
-      field('Width', show(g.w), units, (v) => v > 0 && edit(() => resizeTo(s, fromL(v), null)), '', 'bn-w'),
-      field('Height', show(g.h), units, (v) => v > 0 && edit(() => resizeTo(s, null, fromL(v))), '', 'bn-h'));
+    const us = unitsOf(s), set = setters(s);
+    panel.append(el('div', { class: 'ds-h' }, one ? `${kinds[one.kind]}${one.name ? `: ${one.name}` : ''}` : us.length === 1 ? `Group of ${s.length} objects` : `${s.length} objects${s.some((o) => o.group) ? ` (${us.length} with groups as one)` : ''}`));
+    panel.append(el('div', { class: 'ds-field bn-reffield', title: 'Which point of the selection X and Y are measured at' }, el('span', {}, 'Measure at'), refGrid()));
+    const at = "counted from the engraver's zero corner, at the dot picked above";
+    panel.append(field('X', show(g.x), units, set.x, `X, ${at}`, 'x'), field('Y', show(g.y), units, set.y, `Y, ${at}`, 'y'),
+      field('Width', show(g.w), units, set.w, 'The dot picked above stays put', 'w'), field('Height', show(g.h), units, set.h, 'The dot picked above stays put', 'h'));
     if (one && one.kind !== 'text') {
       const lock = el('input', { type: 'checkbox' }) as HTMLInputElement; lock.checked = !!one.lock;
       lock.addEventListener('change', () => edit(() => { one.lock = lock.checked; }));
       panel.append(el('label', { class: 'bn-check', title: 'Width and height change together' }, lock, 'Keep proportions'));
     }
-    if (one) panel.append(field('Turned', `${+one.rot.toFixed(2)}`, '°', (v) => edit(() => { one.rot = ((v % 360) + 360) % 360; }), 'Clockwise', 'bn-rot'));
+    if (one) panel.append(field('Turned', `${+one.rot.toFixed(2)}`, '°', set.rot, 'Clockwise', 'rot'));
     else panel.append(field('Turn by', '0', '°', (v) => edit(() => {
       const b = boxOf(s)!, c: P2 = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], cs = Math.cos(v * Math.PI / 180), sn = Math.sin(v * Math.PI / 180);
       for (const o of s) { const rx = o.x - c[0], ry = o.y - c[1]; o.x = c[0] + rx * cs - ry * sn; o.y = c[1] + rx * sn + ry * cs; o.rot = ((o.rot + v) % 360 + 360) % 360; }
@@ -740,13 +857,25 @@ export function mount(root: HTMLElement, studio: Studio) {
         el('button', { class: one.italic ? 'active' : '', style: 'font-style:italic', onclick: () => edit(() => { one.italic = !one.italic; setText(one); }) }, 'I'))));
       panel.append(el('div', { class: 'ds-field' }, el('span', {}, 'Lines'), seg<'left' | 'center' | 'right'>([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], one.align || 'center', (v) => edit(() => { one.align = v; }))));
     }
-    if (s.length > 1) {
-      panel.append(el('div', { class: 'ds-h' }, 'Line up'));
-      const row = el('div', { class: 'ds-btnrow' });
-      for (const [how, tip] of [['left', 'Left edges'], ['hcenter', 'Centres, side to side'], ['right', 'Right edges'], ['top', 'Top edges'], ['vmiddle', 'Middles, up and down'], ['bottom', 'Bottom edges']]) {
-        const b = el('button', { class: 'ds-ibtn', title: tip, onclick: () => edit(() => align(s, how)) }); b.innerHTML = ICONS[how]; row.append(b);
-      }
-      panel.append(row);
+    panel.append(el('div', { class: 'ds-h' }, 'Line up'));
+    panel.append(el('div', { class: 'ds-btnrow' }, ...alignBtns(s)));
+    const sg = alignSeg(s);
+    panel.append(sg ? el('div', { class: 'ds-btnrow' }, sg) : el('p', { class: 'ds-note' }, 'One thing is lined up to the bed. Select two or more to line them up to each other.'));
+    if (us.length > 1) {
+      panel.append(el('div', { class: 'ds-h' }, 'Space out'));
+      const list = el('div', { class: 'ds-list' });
+      for (const [label, note, dir, by] of DISTS) list.append(el('button', { disabled: us.length < 3, title: us.length < 3 ? 'Needs three or more' : note, onclick: () => edit(() => distribute(s, dir, by)) }, `${label} (${note})`));
+      panel.append(list);
+      // a set distance: works with two or more, starting from the left-most / top-most one
+      let how: 'gap' | 'centre' = distBy;
+      const dist = el('input', { value: show(distStep), inputmode: 'decimal' }) as HTMLInputElement;
+      const read = () => { const v = parseFloat(dist.value.replace(',', '.')); if (isFinite(v)) distStep = fromL(v); return distStep; };
+      panel.append(el('div', { class: 'ds-field' }, el('span', {}, 'A set distance'), seg<'gap' | 'centre'>([['gap', 'gaps'], ['centre', 'centres']], how, (v) => { read(); distBy = v; renderPanel(); })));
+      panel.append(el('label', { class: 'ds-field', title: how === 'gap' ? 'The space left between each' : 'From the middle of one to the middle of the next' }, el('span', {}, how === 'gap' ? 'Gap between' : 'Centre to centre'), dist, el('i', {}, units)));
+      panel.append(el('div', { class: 'ds-btnrow' },
+        el('button', { class: 'btn sm ghost', title: 'Starting from the left-most one', onclick: () => { const v = read(); edit(() => distribute(s, 'h', how, v)); } }, 'Across'),
+        el('button', { class: 'btn sm ghost', title: 'Starting from the top-most one', onclick: () => { const v = read(); edit(() => distribute(s, 'v', how, v)); } }, 'Down')));
+      if (s.some((o) => o.group)) panel.append(el('p', { class: 'ds-note' }, 'A group counts as one thing.'));
     }
 
     // how it is burnt: its colour (layer), and that colour's settings
@@ -769,6 +898,9 @@ export function mount(root: HTMLElement, studio: Studio) {
     } else panel.append(el('p', { class: 'ds-note' }, 'These are in different colours. Pick one colour to give them the same burn settings.'));
 
     panel.append(el('div', { class: 'ds-h' }, 'Arrange'));
+    panel.append(el('div', { class: 'ds-btnrow' },
+      el('button', { class: 'btn sm ghost', title: '⌘G: picked, moved and lined up as one', disabled: us.length < 2, onclick: group }, 'Group'),
+      el('button', { class: 'btn sm ghost', title: '⇧⌘G', disabled: !s.some((o) => o.group), onclick: ungroup }, 'Ungroup')));
     panel.append(el('div', { class: 'ds-btnrow' },
       el('button', { class: 'btn sm ghost', title: 'Burnt, and drawn, after everything else in its colour', onclick: () => edit(() => { design.objs = [...design.objs.filter((o) => !sel.has(o.id)), ...s]; }) }, 'To front'),
       el('button', { class: 'btn sm ghost', onclick: () => edit(() => { design.objs = [...s, ...design.objs.filter((o) => !sel.has(o.id))]; }) }, 'To back'),
@@ -806,6 +938,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     panel.append(el('div', { class: 'ds-btnrow' }, el('button', { class: 'btn sm', onclick: () => edit(() => { const l = newLayer(design.layers.length); design.layers.push(l); openLayer = l.id; }) }, 'Add a layer')));
   }
   let openLayer = '';
+  let distStep = 5, distBy: 'gap' | 'centre' = 'gap';
 
   function renderPanel() {
     const keep = panel.scrollTop;
@@ -951,12 +1084,23 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   $('#bn-name').addEventListener('change', () => { mark(); design.name = ($('#bn-name') as HTMLInputElement).value.trim() || 'Untitled'; changed(); });
   $('#bn-undo').onclick = doUndo; $('#bn-redo').onclick = doRedo;
-  $('#bn-new').onclick = () => { if (design.objs.length && !confirm('Start a new design? Anything not saved in the library is lost.')) return; openDesign(newDesign(), null); };
-  $('#bn-open').onclick = openLibrary;
-  $('#bn-import').onclick = $('#bn-pic').onclick = () => ($('#bn-file') as HTMLInputElement).click();
+  const newDoc = () => { if (design.objs.length && !confirm('Start a new design? Anything not saved in the library is lost.')) return; openDesign(newDesign(), null); };
+  const pickFile = () => ($('#bn-file') as HTMLInputElement).click();
+  const exportGcode = () => working('#bn-mfile', async () => { const j = await makeJob(); download(`${design.name}.gcode`, j.gcode, 'text/plain'); toast(`Saved ${design.name}.gcode: ${j.lines} moves, about ${clock(j.seconds)}.`, 'ok'); });
+  $('#bn-mfile').onclick = () => popup($('#bn-mfile'), [
+    ['New', '', newDoc], ['Open from the library…', '', openLibrary], ['Import a picture or drawing…', 'JPG PNG SVG DXF', pickFile], null,
+    ['Save', '⌘S', () => save(false)], ['Save as…', '', () => save(true)], null, ['Export G-code', '', exportGcode]]);
+  $('#bn-mobj').onclick = () => {
+    const s = selected(), none = !s.length;
+    popup($('#bn-mobj'), [
+      ['Group', '⌘G', group, unitsOf(s).length < 2], ['Ungroup', '⇧⌘G', ungroup, !s.some((o) => o.group)], null,
+      ['Duplicate', '⌘D', () => paste(selected(), 5), none], ['Copy', '⌘C', () => { clip = clone(selected()); }, none], ['Paste', '⌘V', () => paste(clip, 5), !clip.length], ['Delete', '⌫', del, none], null,
+      ['Bring to front', '', toFront, none], ['Send to back', '', toBack, none], null,
+      ['Centre on the bed', '', () => edit(() => { const b = boxOf(s)!, dx = eng.bed.width / 2 - (b[0] + b[2]) / 2, dy = eng.bed.height / 2 - (b[1] + b[3]) / 2; for (const o of s) { o.x += dx; o.y += dy; } }), none],
+      ['Select all', '⌘A', selectAll, !design.objs.length]]);
+  };
+  $('#bn-pic').onclick = pickFile;
   $('#bn-file').addEventListener('change', () => { const i = $('#bn-file') as HTMLInputElement; if (i.files?.length) importFiles(i.files); i.value = ''; });
-  $('#bn-save').onclick = () => save(true);
-  $('#bn-export').onclick = () => working('#bn-export', async () => { const j = await makeJob(); download(`${design.name}.gcode`, j.gcode, 'text/plain'); toast(`Saved ${design.name}.gcode: ${j.lines} moves, about ${clock(j.seconds)}.`, 'ok'); });
   $('#bn-send').onclick = () => working('#bn-send', async () => {
     if (!eng.cur) { tab = 'machine'; renderPanel(); throw new Error('There is no engraver to send it to yet. Add one in the Machine tab.'); }
     const j = await makeJob();
