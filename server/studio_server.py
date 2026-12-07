@@ -109,7 +109,11 @@ def read_settings():
 
 # JSON stores: SnorbCAD parts, SnorbCAD footprints the owner saved, SnorbCAM jobs
 SIZE_CAL = sizecal.Store(os.path.join(HOME, "printer_data", "size_calibration.json"))
-STORES = {"designs": DESIGNS, "footprints": FOOTPRINTS, "components": COMPONENTS, "cam": CAMJOBS}
+# SnorbBurn keeps its own library, apart from SnorbCAD's: designs and templates
+BURN = os.path.join(HOME, "printer_data", "burn")
+BURN_TEMPLATES = os.path.join(HOME, "printer_data", "burn-templates")
+STORES = {"designs": DESIGNS, "footprints": FOOTPRINTS, "components": COMPONENTS, "cam": CAMJOBS,
+          "burn": BURN, "burntemplates": BURN_TEMPLATES}
 
 # What the UI offers.  Values are PrusaSlicer config keys.
 QUALITY = {
@@ -649,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
                         item = {"name": n[:-5], "size": st.st_size,
                                 "modified": st.st_mtime}
                         # SnorbCAD keeps a small picture in each saved part (the library shows it)
-                        if store == DESIGNS:
+                        if store in (DESIGNS, BURN, BURN_TEMPLATES):
                             try:
                                 with open(p, "rb") as f:
                                     thumb = json.load(f).get("thumb")

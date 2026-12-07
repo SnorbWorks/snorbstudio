@@ -20,6 +20,8 @@ board, Klipper + Moonraker). The top bar holds the apps:
   Files, Maintenance. PrusaSlicer CLI slices on the Pi (`server/studio_server.py`).
 - **SnorbCut** (`web/cut/index.html`): the ShopBot. One self-contained page
   shown in a frame; see "SnorbCut" below.
+- **SnorbBurn** (`design/src/burn/`, `bridge/burn/`): the laser engravers at
+  the office; see "SnorbBurn" below. Switched off on the Pi by default.
 
 Brand: Snorb bunny logo (`web/img/snorb*.png`), **dark plum** theme
 (bg #170e1a, bar #211427, cards #2a1a30/#33213a, line #452d4d, text #f4e9f5,
@@ -38,6 +40,7 @@ on purpose.
 | `deploy/` | `install.sh`, `push.sh`, nginx + systemd files, `studio_macros.cfg` (PRINT_START etc.), `office_host.py` (the office copy) |
 | `profiles/` | PrusaSlicer profiles / filament presets |
 | `klipper_extras/` | `z_guard.py` (Z safety switch extra) |
+| `bridge/burn/` | SnorbBurn bridge for an engraver's Windows computer (C# built on the spot by PowerShell), its start files and `test_bridge.py` |
 
 ## Build, test, publish
 
@@ -213,6 +216,49 @@ the laptop's address is only in `/etc/nginx/snippets/studio-cut.conf` on the Pi)
   **Only on the laptop itself** (the bridge checks the request is local, not
   the page): Start, Resume after a pause, moves, zeroing, router on/off.
   Never add a way around that through the Pi.
+
+## SnorbBurn
+
+Replaces LightBurn for the owner's two diode laser engravers (GRBL, each on its
+own Windows computer on the office network; different bed sizes and zero
+corners). **Built and tested only against the pretend engraver so far; never
+run on Windows or a real laser.**
+
+- **Bridge** (`bridge/burn/BurnBridge.cs`, port 8766, one per engraver
+  computer): speaks GRBL over the COM port (port `SIM` / `SIMx30` = a pretend
+  engraver inside the bridge). Keeps that engraver's own settings in
+  `machine.json` beside it (name, colour, COM port, baud, bed size, zero corner,
+  homing, top power/speed). C# 5 only (PowerShell's compiler). It serves
+  `/burn-api/*` and **passes everything else on to SnorbStudio** (address in
+  `studio.txt`), so the page opened at `http://localhost:8766/#burn` on the
+  engraver's computer is the ordinary SnorbStudio page.
+- **Owner safety rule, same as SnorbCut, enforced by the bridge:** from anywhere:
+  watch, Pause, Stop, send a job. Only at the engraver's own computer (request
+  from localhost with no forwarding marks): Start, Resume, moves, home, zero,
+  fire, Machine settings, connect. Never add a way round it through the relay.
+  The bridge also checks every job (plain moves and laser words only, inside
+  the bed, within top power), refuses to start with GRBL laser mode off, caps
+  test fire at 5% for 15 s. `bridge/burn/test_bridge.py` checks all of it.
+- **Office host** (`deploy/office_host.py`): keeps the list of engravers
+  (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
+  marked as forwarded so it never counts as local. The Pi has none of this:
+  there the page just shows "No engraver".
+- **Page** (`design/src/burn/`: `model.ts` pure and tested, `raster.ts` canvas
+  scanning, `machine.ts` picker / controls / Machine tab, `ui.ts` the rest;
+  built to `web/design/burn.js`). SnorbCAD's layout: toolbox (Select,
+  Rectangle, Circle, Polygon, Pen, Text, Zoom, Picture; no gears or holes),
+  the bed as the sheet, and on the right the **laser controls where SnorbCAD
+  has its 3D view**, then Properties (follows the selection) / Layers / Machine.
+  Millimetres inside; drawn x right, y down from the bed's rear-left;
+  `toMachine` flips for the engraver's zero corner. A layer (colour) holds the
+  burn settings: Line / Fill / Picture, power %, speed, passes, line spacing.
+  Text and pictures are scanned (canvas), outlines are traced; G-code uses
+  `M4` (power follows speed). Debug handle: `window.__burn`.
+- **Library** (owner: apart from SnorbCAD's): two shelves, Designs
+  (`/studio-api/burn`) and Templates (`/studio-api/burntemplates`; opening one
+  makes a copy).
+- Not built yet: outline-only lettering, node editing, the live trail is drawn
+  from position polls (coarse on fast scans), real-machine tests.
 
 ## Open items
 

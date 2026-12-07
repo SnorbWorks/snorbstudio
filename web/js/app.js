@@ -12,7 +12,7 @@ import { initSettings } from './settings.js';
 
 const pageListeners = [];
 // Which app each page belongs to (the tabs in the bar); an app's own pages sit in a row under it.
-const APP_OF = { design: 'design', cam: 'cam', cut: 'cut', prepare: 'print', print: 'print', control: 'print', files: 'print', maint: 'print' };
+const APP_OF = { design: 'design', cam: 'cam', cut: 'cut', burn: 'burn', prepare: 'print', print: 'print', control: 'print', files: 'print', maint: 'print' };
 const lastPageOf = (a) => { try { const p = localStorage.getItem(`studio.page.${a}`); if (APP_OF[p] === a) return p; } catch (e) { /* ignore */ } return a === 'print' ? 'prepare' : a; };
 const app = {
   page: 'prepare',
@@ -91,7 +91,7 @@ function updateBanner() {
   const show = mr.connected && mr.klippy !== 'ready';
   b.classList.toggle('hidden', !show && mr.connected);
   // designing doesn't need the printer: no banner taking up room on the Design tab
-  if (app.page === 'design' || app.page === 'cam' || app.page === 'cut') { b.classList.add('hidden'); return; }
+  if (app.page === 'design' || app.page === 'cam' || app.page === 'cut' || app.page === 'burn') { b.classList.add('hidden'); return; }
   if (!mr.connected) {
     $('#kb-title').textContent = 'Can\'t reach the Pi';
     $('#kb-msg').textContent = 'Reconnecting…';
@@ -222,6 +222,14 @@ function init() {
     .then((m) => m.mount($('#cam-root'), app))
     .catch((e) => { cam = null; toast(`SnorbCAM failed to load: ${e.message}`, 'err', 10000); });
   app.onPage((p) => { if (p === 'cam') loadCam(); });
+  // SnorbBurn (the laser engravers) loads on first visit
+  let burn = null;
+  app.onPage((p) => {
+    if (p !== 'burn') return;
+    burn ||= import('../design/burn.js')
+      .then((m) => m.mount($('#burn-root'), app))
+      .catch((e) => { burn = null; toast(`SnorbBurn failed to load: ${e.message}`, 'err', 10000); });
+  });
   // SnorbCut (the ShopBot) is its own small page, shared with the bridge on the ShopBot laptop.
   // It loads on first visit and talks to the laptop through the Pi (/cut-api/).
   app.onPage((p) => {
@@ -253,11 +261,11 @@ function init() {
   try { start ||= localStorage.getItem('studio.page'); } catch (e) { /* ignore */ }
   // the office copy has no printer: SnorbPrint is left out (app.css hides it) and it opens on SnorbCAD
   const office = document.documentElement.dataset.host === 'office';
-  const pages = office ? ['design', 'cam', 'cut'] : ['design', 'cam', 'cut', 'prepare', 'print', 'control', 'files', 'maint'];
+  const pages = office ? ['design', 'cam', 'cut', 'burn'] : ['design', 'cam', 'cut', 'burn', 'prepare', 'print', 'control', 'files', 'maint'];
   // the gear: apps switched off on this copy are left out of the bar
   const shown = initSettings(app, office, APP_OF, lastPageOf);
   const ok = (p) => pages.includes(p) && shown(APP_OF[p]);
-  const first = ['print', 'design', 'cam', 'cut'].find(shown);
+  const first = ['print', 'design', 'cam', 'cut', 'burn'].find(shown);
   app.show(ok(start) ? start : ok('prepare') ? 'prepare' : lastPageOf(first));
   window.addEventListener('hashchange', () => {
     const p = location.hash.slice(1);

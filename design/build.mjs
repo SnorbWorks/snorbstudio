@@ -11,6 +11,7 @@ const common = { bundle: true, format: 'esm', target: 'es2022', sourcemap: false
 await esbuild.build({ ...common, entryPoints: ['src/main.ts'], outfile: `${out}/design.js`, platform: 'browser',
   external: ['three', 'three/addons/*'] });
 await esbuild.build({ ...common, entryPoints: ['src/cam/ui.ts'], outfile: `${out}/cam.js`, platform: 'browser' });
+await esbuild.build({ ...common, entryPoints: ['src/burn/ui.ts'], outfile: `${out}/burn.js`, platform: 'browser' });
 await esbuild.build({ ...common, entryPoints: ['src/worker.ts'], outfile: `${out}/worker.js`, platform: 'browser',
   external: ['module', 'fs', 'path', 'url', 'node:*'] });
 
@@ -28,6 +29,6 @@ copyFileSync('node_modules/replicad/LICENSE', `${out}/licenses/replicad-LICENSE.
 copyFileSync('node_modules/replicad-opencascadejs/LICENSE', `${out}/licenses/opencascade-LGPL-2.1.txt`);
 copyFileSync('third_party/clipper-lib-LICENSE.txt', `${out}/licenses/clipper-lib-LICENSE.txt`);
 
-await esbuild.build({ ...common, minify: false, entryPoints: ['src/geometry.ts', 'src/arrange.ts', 'src/model.ts', 'src/views.ts', 'src/gears.ts', 'src/holes.ts', 'src/sizes.ts', 'src/dxf.ts', 'src/check.ts', 'src/section.ts', 'src/footprints.ts', 'src/components.ts', 'src/pathedit.ts', 'src/svgimport.ts', 'src/curvefit.ts', 'src/cam/job.ts', 'src/cam/toolpath.ts', 'src/cam/importers.ts', 'src/cam/sequence.ts'],
+await esbuild.build({ ...common, minify: false, entryPoints: ['src/geometry.ts', 'src/arrange.ts', 'src/model.ts', 'src/views.ts', 'src/gears.ts', 'src/holes.ts', 'src/sizes.ts', 'src/dxf.ts', 'src/check.ts', 'src/section.ts', 'src/footprints.ts', 'src/components.ts', 'src/pathedit.ts', 'src/svgimport.ts', 'src/curvefit.ts', 'src/cam/job.ts', 'src/cam/toolpath.ts', 'src/cam/importers.ts', 'src/cam/sequence.ts', 'src/burn/model.ts'],
   outdir: 'test/build', platform: 'node', outExtension: { '.js': '.mjs' }, external: ['replicad', 'replicad-opencascadejs'] });
 console.log('built', out);

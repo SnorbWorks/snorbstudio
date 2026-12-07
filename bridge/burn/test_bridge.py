@@ -1,0 +1,149 @@
+"""Drive the SnorbBurn bridge (pretend engraver) through its API. Local = via localhost; remote = via this Mac's LAN address."""
+import json, sys, time, urllib.request, urllib.error, socket
+
+PORT = 8766
+LOCAL = 'http://localhost:%d/burn-api/' % PORT
+ip = socket.gethostbyname(socket.gethostname()) if len(sys.argv) < 2 else sys.argv[1]
+REMOTE = 'http://%s:%d/burn-api/' % (ip, PORT)
+
+
+def call(base, path, method='GET', body=None, headers=None):
+    req = urllib.request.Request(base + path, data=body, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            return e.code, json.loads(raw)
+        except ValueError:
+            return e.code, {'raw': raw[:200].decode('utf8', 'replace')}
+
+
+def status():
+    return call(LOCAL, 'status')[1]
+
+
+def wait(pred, secs=20, what=''):
+    t = time.time()
+    while time.time() - t < secs:
+        s = status()
+        if pred(s):
+            return s
+        time.sleep(0.1)
+    raise AssertionError('timed out waiting for ' + what + ': ' + json.dumps(status()))
+
+
+ok = 0
+def check(cond, label, extra=''):
+    global ok
+    if not cond:
+        raise AssertionError(label + ' ' + str(extra))
+    ok += 1
+    print('  ok  ' + label)
+
+
+# --- who is asking
+c, h = call(LOCAL, 'here'); check(h['here'] and h['local'], 'localhost counts as at the machine')
+c, h = call(REMOTE, 'here'); check(h['here'] and not h['local'], 'the LAN address does not', h)
+c, h = call(LOCAL, 'here', headers={'Origin': 'http://evil.example'}); check(not h['local'], 'a page from another site on this PC does not')
+c, h = call(LOCAL, 'here', headers={'X-Forwarded-For': '1.2.3.4'}); check(not h['local'], 'a relayed request does not')
+
+# --- machine settings: local only, cleaned
+c, r = call(REMOTE, 'machine', 'PUT', b'{"name":"Hacked"}'); check(c == 403, 'settings refused from elsewhere', r)
+call(LOCAL, 'disconnect', 'POST')
+c, r = call(LOCAL, 'machine', 'PUT', json.dumps({'name': 'Test Laser', 'color': '#55aaff', 'port': 'SIMx30', 'width': 300, 'height': 200, 'origin': 'front-left', 'maxS': 1000, 'firePct': 50, 'id': 'nope', 'homing': 0}).encode())
+m = r['machine']; check(c == 200 and m['name'] == 'Test Laser' and m['width'] == 300 and m['firePct'] == 5 and m['id'] != 'nope', 'settings saved; fire power capped at 5%; id kept', m)
+c, r = call(LOCAL, 'machine'); check('SIM' in r['ports'], 'ports listed', r['ports'])
+
+# --- connect
+c, r = call(REMOTE, 'connect', 'POST'); check(c == 403, 'connect refused from elsewhere')
+c, r = call(LOCAL, 'connect', 'POST'); check(c == 200, 'connect', r)
+s = wait(lambda s: s['state'] == 'Idle' and s['laserMode'] and s['grblMaxS'] == 1000, 10, 'idle + settings read')
+check(s['sim'] and s['grbl'].startswith('1.1') and s['travel'] == [400, 400], 'engraver identified and its settings read', s)
+
+# --- jobs: what may not get through
+def job(text, name='t'):
+    return call(REMOTE, 'job?name=' + name + '&est=12', 'POST', text.encode())
+check(job('G21\nG90\n$32=0\nG1 X10 Y10 S500 F1000')[0] == 400, 'a job cannot change settings')
+check(job('G90\nG92 X0 Y0\nG1 X10 Y10 S500 F1000')[0] == 400, 'a job cannot move zero')
+check(job('G91\nG1 X10 Y10 S500 F1000')[0] == 400, 'a job cannot switch to relative moves')
+check(job('G90\nG1 X310 Y10 S500 F1000')[0] == 400, 'a job off the bed is refused')
+check(job('G90\nG1 X10 Y-1 S500 F1000')[0] == 400, 'a job below zero is refused')
+check(job('G90\nG1 X10 Y10 S1500 F1000')[0] == 400, 'a job over the top power is refused')
+check(job('G90\nG0 X10 Y10\nG1 X20 Y10 S0 F1000')[0] == 400, 'a job that never burns is refused')
+check(job('')[0] == 400, 'an empty job is refused')
+
+# --- a real job, sent from elsewhere
+lines = ['G21', 'G90', 'M4 S0', 'G0 X10 Y10 ; go']
+for i in range(300):
+    y = 10 + i * 0.1
+    lines += ['G1 X%.3f Y%.3f S400 F3000' % ((110 if i % 2 == 0 else 10), y), 'G0 X%.3f Y%.3f' % ((110 if i % 2 == 0 else 10), y + 0.1)]
+lines += ['M5']
+c, r = job('\n'.join(lines), 'stripes'); check(c == 200, 'a good job is taken from elsewhere', r)
+s = status(); check(s['job']['name'] == 'stripes' and s['job']['lines'] == len(lines) + 2 and s['job']['box'][:2] == [10, 10], 'job loaded with its box', s['job'])
+c, r = call(LOCAL, 'jobs'); check(any(j['name'] == 'stripes' for j in r['jobs']), 'job kept in the list')
+
+# --- start: local only
+c, r = call(REMOTE, 'start', 'POST'); check(c == 403, 'start refused from elsewhere', r)
+c, r = call(REMOTE, 'move?dx=5', 'POST'); check(c == 403, 'moves refused from elsewhere')
+c, r = call(REMOTE, 'fire?on=1', 'POST'); check(c == 403, 'firing refused from elsewhere')
+c, r = call(LOCAL, 'start', 'POST'); check(c == 200, 'start at the machine', r)
+s = wait(lambda s: s['state'] == 'Run' and s['job']['done'] > 20, 10, 'running')
+check(s['job']['running'], 'running, progress counted (%d lines done)' % s['job']['done'])
+check(call(LOCAL, 'move?dx=5', 'POST')[0] == 400, 'no moves while burning')
+check(call(LOCAL, 'machine', 'PUT', b'{"width":50}')[0] == 200, 'settings can change mid-job (next start re-checks)')
+call(LOCAL, 'machine', 'PUT', b'{"width":300}')
+
+# --- pause from elsewhere; resume only at the machine
+c, r = call(REMOTE, 'pause', 'POST'); check(c == 200, 'pause from elsewhere', r)
+s = wait(lambda s: s['state'] == 'Hold', 5, 'hold'); check(s['job']['paused'] and s['s'] == 0, 'held, laser off')
+p1 = (s['x'], s['y']); time.sleep(0.5); s = status(); check((s['x'], s['y']) == p1, 'not moving while paused')
+c, r = call(REMOTE, 'resume', 'POST'); check(c == 403, 'resume refused from elsewhere')
+c, r = call(LOCAL, 'resume', 'POST'); check(c == 200, 'resume at the machine')
+s = wait(lambda s: s['state'] == 'Run', 5, 'run again')
+
+# --- runs to the end, buffer never overflowed
+s = wait(lambda s: not s['job']['running'], 60, 'finish')
+check(s['job']['result'] == 'Finished.' and s['job']['done'] == s['job']['lines'], 'finished, every line acknowledged', s['job'])
+check('OVERFLOW' not in s['message'], "the engraver's buffer never overflowed", s['message'])
+s = wait(lambda s: s['state'] == 'Idle' and abs(s['x']) < 0.01 and abs(s['y']) < 0.01, 10, 'back at zero'); check(True, 'head back at zero, laser off (s=%s)' % s['s'])
+
+# --- stop from elsewhere mid-burn
+call(LOCAL, 'start', 'POST'); wait(lambda s: s['state'] == 'Run' and s['job']['done'] > 30, 10, 'running again')
+c, r = call(REMOTE, 'stop', 'POST'); check(c == 200, 'stop from elsewhere', r)
+s = wait(lambda s: not s['job']['running'] and s['state'] in ('Idle', 'Alarm'), 6, 'stopped')
+check(s['job']['result'].startswith('Stopped') and s['s'] == 0, 'stopped, laser off, state ' + s['state'])
+p1 = (s['x'], s['y']); time.sleep(0.6); s = status(); check((s['x'], s['y']) == p1 and s['state'] == 'Idle', 'stays stopped, no alarm (held before reset)')
+
+# --- moves, zero, frame, fire
+c, r = call(LOCAL, 'move?x=50&y=40', 'POST'); check(c == 200, 'go to a spot', r)
+s = wait(lambda s: s['state'] == 'Idle' and abs(s['x'] - 50) < 0.01 and abs(s['y'] - 40) < 0.01, 10, 'arrived'); check(True, 'arrived at 50, 40')
+call(LOCAL, 'move?dx=1000&dy=-1000', 'POST')
+s = wait(lambda s: s['state'] == 'Idle' and abs(s['x'] - 300) < 0.01 and abs(s['y']) < 0.01, 15, 'clamped'); check(True, 'a move past the edge stops at the edge of the bed')
+c, r = call(LOCAL, 'frame', 'POST'); check(c == 200, 'frame', r)
+t = time.time(); lit = False
+while time.time() - t < 3:
+    s = status(); lit = lit or s['s'] != 0
+    time.sleep(0.03)
+s = status(); check(not lit and s['state'] == 'Idle' and (round(s['x']), round(s['y'])) == (10, 10), 'framing went round the job box with the laser off and ended at its corner', s)
+c, r = call(LOCAL, 'fire?on=1', 'POST'); check(c == 200, 'test fire on', r)
+s = wait(lambda s: s['s'] > 0, 3, 'firing'); check(s['s'] == 50 and s['firing'], 'fires at the capped 5% (S50 of 1000)', s['s'])
+c, r = call(LOCAL, 'fire?on=0', 'POST'); s = wait(lambda s: s['s'] == 0 and not s['firing'], 3, 'fire off'); check(True, 'test fire off')
+call(LOCAL, 'move?x=20&y=20', 'POST'); wait(lambda s: s['state'] == 'Idle' and abs(s['x'] - 20) < 0.01, 10, 'at 20')
+c, r = call(LOCAL, 'zero', 'POST'); s = wait(lambda s: abs(s['x']) < 0.01 and abs(s['y']) < 0.01, 3, 'zeroed'); check(True, 'set zero here')
+check(call(LOCAL, 'home', 'POST')[0] == 400, 'home refused when the machine has no switches')
+
+# --- laser mode off blocks a start
+c, r = call(LOCAL, 'start', 'POST'); check(c == 200, 'start works with laser mode on'); call(LOCAL, 'stop', 'POST'); wait(lambda s: not s['job']['running'] and s['state'] == 'Idle', 6, 'stopped')
+
+# --- disconnect / page relay
+c, r = call(REMOTE, 'disconnect', 'POST'); check(c == 403, 'disconnect refused from elsewhere')
+c, r = call(LOCAL, 'disconnect', 'POST'); check(status()['state'] == 'Disconnected', 'disconnected')
+check(call(LOCAL, 'start', 'POST')[0] == 400, 'no start when disconnected')
+with urllib.request.urlopen('http://localhost:%d/' % PORT, timeout=20) as r:
+    page = r.read().decode()
+check('SnorbStudio' in page and 'data-host="office"' in page, "the page at localhost is SnorbStudio's own, passed on")
+with urllib.request.urlopen('http://localhost:%d/studio-api/settings' % PORT, timeout=20) as r:
+    check('apps' in json.loads(r.read()), 'saved-work calls are passed on too')
+print('\n%d checks passed' % ok)

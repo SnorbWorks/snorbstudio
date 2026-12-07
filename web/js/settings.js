@@ -10,6 +10,7 @@ export const APPS = [
   { id: 'design', name: 'SnorbCAD', what: 'Design parts' },
   { id: 'cam', name: 'SnorbCAM', what: 'Lay parts on a sheet and make cut files for the ShopBot' },
   { id: 'cut', name: 'SnorbCut', what: 'The ShopBot: watch, pause or stop a cut' },
+  { id: 'burn', name: 'SnorbBurn', what: 'The laser engravers: design, send and watch a burn', startsOn: 'office' },
   { id: 'print', name: 'SnorbPrint', what: 'The 3D printer', needsPrinter: true },
 ];
 

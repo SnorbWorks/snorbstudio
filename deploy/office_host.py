@@ -14,9 +14,14 @@ page then leaves SnorbPrint out. The Pi never runs this file.
 
 Saved work goes in ~/SnorbStudio-office (or $SNORB_OFFICE_DATA).
 """
+import json
 import os
+import re
 import shutil
 import sys
+import threading
+import urllib.error
+import urllib.request
 from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,8 +39,11 @@ ss.CAMJOBS = os.path.join(DATA, "cam")
 ss.FOOTPRINTS = os.path.join(DATA, "design-footprints")
 ss.COMPONENTS = os.path.join(DATA, "design-components")
 ss.SETTINGS = os.path.join(DATA, "settings.json")
+ss.BURN = os.path.join(DATA, "burn")
+ss.BURN_TEMPLATES = os.path.join(DATA, "burn-templates")
 ss.STORES.update({"designs": ss.DESIGNS, "footprints": ss.FOOTPRINTS,
-                  "components": ss.COMPONENTS, "cam": ss.CAMJOBS})
+                  "components": ss.COMPONENTS, "cam": ss.CAMJOBS,
+                  "burn": ss.BURN, "burntemplates": ss.BURN_TEMPLATES})
 
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -49,7 +57,112 @@ ELSEWHERE = ("/websocket", "/printer/", "/api/", "/access/", "/machine/", "/serv
 PI_ONLY = ("update", "slice", "jobs", "gcode", "calibration", "printers")
 
 
+# ---------------------------------------------------------------- SnorbBurn: the engravers
+# Each laser engraver has a small bridge on its own computer (bridge/burn). This keeps the
+# list of them and passes /burn-api/m/<id>/... on to the right one. A request passed on from
+# here never counts as "at the machine" there, so starting a burn stays at the engraver.
+MACHINES = os.path.join(DATA, "burn-machines.json")
+machines_lock = threading.Lock()
+
+
+def read_machines():
+    try:
+        with open(MACHINES) as f:
+            ms = json.load(f)
+        return [m for m in ms if isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("address"), str)]
+    except (OSError, ValueError):
+        return []
+
+
+def write_machines(ms):
+    with open(MACHINES + ".part", "w") as f:
+        json.dump(ms, f, indent=1)
+    os.replace(MACHINES + ".part", MACHINES)
+
+
+def bridge(address, path, method="GET", body=None, ctype=None, timeout=6):
+    """Ask one engraver's bridge; (status, content type, bytes)."""
+    req = urllib.request.Request("http://%s/burn-api/%s" % (address, path), data=body, method=method)
+    # say plainly that this was passed on: the bridge then never takes it for someone at the machine,
+    # even when this office copy and a bridge share one computer
+    req.add_header("X-Forwarded-For", "snorbstudio-office")
+    if ctype:
+        req.add_header("Content-Type", ctype)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers.get("Content-Type", "application/json"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type", "application/json"), e.read()
+
+
+def clean_address(a):
+    a = re.sub(r"^https?://", "", str(a).strip()).split("/")[0]
+    if not re.fullmatch(r"[A-Za-z0-9.\-]{1,80}(:\d{2,5})?", a):
+        return None
+    return a if ":" in a else a + ":8766"
+
+
 class Office(ss.Handler):
+    def burn(self, method):
+        parts = [p for p in self.path.split("?")[0].split("/") if p][1:]
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        if parts == ["here"] and method == "GET":
+            return self.send_json({"ok": True, "here": False})
+        if parts == ["machines"] and method == "GET":
+            out = []
+            for m in read_machines():
+                item = dict(m, online=False)
+                try:
+                    code, _, raw = bridge(m["address"], "here", timeout=1.5)
+                    h = json.loads(raw)
+                    if code == 200 and h.get("id") == m["id"]:
+                        item.update(online=True, name=h.get("name", m.get("name")), color=h.get("color", m.get("color")))
+                except (OSError, ValueError):
+                    pass
+                out.append(item)
+            return self.send_json({"ok": True, "machines": out})
+        if parts == ["machines"] and method in ("PUT", "POST"):
+            try:
+                address = clean_address(json.loads(self.body() or b"{}").get("address", ""))
+            except (ValueError, AttributeError):
+                address = None
+            if not address:
+                return self.send_json({"ok": False, "message": "That doesn't look like a computer's name or address."}, 400)
+            try:
+                code, _, raw = bridge(address, "here", timeout=4)
+                h = json.loads(raw)
+                if code != 200 or not h.get("here") or not h.get("id"):
+                    raise ValueError("not a bridge")
+            except (OSError, ValueError):
+                return self.send_json({"ok": False, "message": "No SnorbBurn bridge answered at %s. Is the bridge running on that computer?" % address}, 400)
+            with machines_lock:
+                ms = [m for m in read_machines() if m["id"] != h["id"] and m["address"] != address]
+                ms.append({"id": str(h["id"]), "name": str(h.get("name", address)), "color": str(h.get("color", "")), "address": address})
+                write_machines(ms)
+            return self.send_json({"ok": True, "message": "Added %s." % h.get("name", address), "id": h["id"]})
+        if len(parts) == 2 and parts[0] == "machines" and method == "DELETE":
+            with machines_lock:
+                write_machines([m for m in read_machines() if m["id"] != parts[1]])
+            return self.send_json({"ok": True, "message": "Removed from the list."})
+        if len(parts) >= 3 and parts[0] == "m":
+            m = next((x for x in read_machines() if x["id"] == parts[1]), None)
+            if not m:
+                return self.send_json({"ok": False, "message": "That engraver is not in the list any more."}, 404)
+            rest = "/".join(parts[2:]) + ("?" + query if query else "")
+            body = self.body() if method in ("PUT", "POST") else None
+            try:
+                code, ctype, raw = bridge(m["address"], rest, method, body, self.headers.get("Content-Type"), timeout=30 if body else 5)
+            except OSError:
+                return self.send_json({"ok": False, "offline": True, "message": "%s's computer is not answering. Is it on, with the bridge running?" % m.get("name", "The engraver")}, 502)
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        return self.send_json({"ok": False, "message": "not found"}, 404)
+
     def log_message(self, *a):
         pass
 
@@ -62,6 +175,8 @@ class Office(ss.Handler):
         return parts[0] if parts else ""
 
     def do_GET(self):
+        if self.path.startswith("/burn-api/"):
+            return self.burn("GET")
         a = self.api()
         if a is None:
             return self.page()
@@ -75,16 +190,22 @@ class Office(ss.Handler):
         self.page(head=True)
 
     def do_PUT(self):
+        if self.path.startswith("/burn-api/"):
+            return self.burn("PUT")
         if self.api() in (None,) + PI_ONLY:
             return self.error("not on the office copy", 404)
         return super().do_PUT()
 
     def do_DELETE(self):
+        if self.path.startswith("/burn-api/"):
+            return self.burn("DELETE")
         if self.api() in (None,) + PI_ONLY:
             return self.error("not on the office copy", 404)
         return super().do_DELETE()
 
     def do_POST(self):
+        if self.path.startswith("/burn-api/"):
+            return self.burn("POST")
         return self.error("not on the office copy", 404)
 
     def page(self, head=False):
