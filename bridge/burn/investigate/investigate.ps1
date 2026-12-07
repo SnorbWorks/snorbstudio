@@ -223,7 +223,8 @@ Say '  is at X0 Y0 (front-left, front-right, rear-left or rear-right as you stan
 
 # ---------------------------------------------------------------- save it
 Head 'END'
-$file = 'SnorbBurn report - ' + $pc + '.txt'
+# the computer's name and the time go in the file name, so one stick can go round several computers
+$file = 'SnorbBurn report - ' + $pc + ' ' + (Get-Date -Format 'yyyy-MM-dd HHmm') + '.txt'
 $saved = @()
 foreach ($d in @($here, [Environment]::GetFolderPath('Desktop'))) {
   try { $out | Set-Content -Path (Join-Path $d $file) -Encoding UTF8; $saved += (Join-Path $d $file) } catch { }

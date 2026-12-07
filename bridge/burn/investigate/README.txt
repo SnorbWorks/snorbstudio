@@ -13,8 +13,9 @@ How
    open it holds the engraver's port and the engraver cannot be asked).
 3. Double-click INVESTIGATE.cmd. If Windows asks whether to run it, say yes.
 4. When it asks, press Enter to let it question the engraver.
-5. It saves "SnorbBurn report - <computer name>.txt" in this folder and on the
-   Desktop. Bring that file back.
+5. It saves "SnorbBurn report - <computer name> <date time>.txt" in this folder
+   and on the Desktop. Bring that file back. One stick can go round several
+   computers: each run makes its own file and nothing is written over.
 
 What it looks at
 ----------------
