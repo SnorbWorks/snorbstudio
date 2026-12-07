@@ -78,8 +78,14 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   service; plan: a shared server later, and a SnorbBurn app for laser
   engravers). One Python program hands out `web/` and the saved-work part of
   `/studio-api/` (the Pi's own handler, pointed at `~/SnorbStudio-office`); no
-  slicing, no updater, nothing for `/cut-api/` or the printer. It serves the
-  working copy as it is on disk, so edits show at once. It adds
+  slicing, nothing for `/cut-api/` or the printer. **Owner rule: GitHub holds
+  the main copy and the office copy follows it, like the Pi.** The office copy
+  is its own checkout (not the folder work is done in); it looks for updates
+  once at start-up and on **Check now** in Settings, and **Install now** does a
+  fast-forward and restarts the host (`Updates` in the file; a checkout with
+  its own changes is left alone). So work shows there only after a push and
+  an install. To try unpushed work, run `office_host.py <port>` from the
+  working folder. It adds
   `data-host="office"` to `<html>`: the page then hides SnorbPrint, the
   temperatures and STOP, and doesn't open the printer connection. **The Pi
   never runs this file and must behave the same with or without it.**
