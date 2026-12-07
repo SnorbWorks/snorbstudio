@@ -47,7 +47,8 @@ const html = `
 <div class="ds-tools bn-tools">
   <div class="bn-left">
     <button class="btn sm ghost bn-mbtn" id="bn-mfile" title="New, Library, Import, Save, Export">File ▾</button>
-    <button class="btn sm ghost bn-mbtn" id="bn-mobj" title="Group, ungroup, duplicate, order…">Objects ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="bn-medit" title="Undo, Cut, Copy, Paste, Duplicate, Delete, Select all">Edit ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="bn-mobj" title="Group, ungroup, order, centre">Objects ▾</button>
     <div class="ds-seg">
       <button id="bn-undo" title="Undo (⌘Z)">Undo</button>
       <button id="bn-redo" title="Redo (⇧⌘Z)">Redo</button>
@@ -1124,9 +1125,15 @@ export function mount(root: HTMLElement, studio: Studio) {
     const s = selected(), none = !s.length;
     popup($('#bn-mobj'), [
       ['Group', '⌘G', group, unitsOf(s).length < 2], ['Ungroup', '⇧⌘G', ungroup, !s.some((o) => o.group)], null,
-      ['Duplicate', '⌘D', () => paste(selected(), 5), none], ['Copy', '⌘C', () => { clip = clone(selected()); }, none], ['Paste', '⌘V', () => paste(clip, 5), !clip.length], ['Delete', '⌫', del, none], null,
       ['Bring to front', '', toFront, none], ['Send to back', '', toBack, none], null,
-      ['Centre on the bed', '', () => edit(() => { const b = boxOf(s)!, dx = eng.bed.width / 2 - (b[0] + b[2]) / 2, dy = eng.bed.height / 2 - (b[1] + b[3]) / 2; for (const o of s) { o.x += dx; o.y += dy; } }), none],
+      ['Centre on the bed', '', () => edit(() => { const b = boxOf(s)!, dx = eng.bed.width / 2 - (b[0] + b[2]) / 2, dy = eng.bed.height / 2 - (b[1] + b[3]) / 2; for (const o of s) { o.x += dx; o.y += dy; } }), none]]);
+  };
+  $('#bn-medit').onclick = () => {
+    const none = !selected().length;
+    popup($('#bn-medit'), [
+      ['Undo', '⌘Z', doUndo, !undo.length], ['Redo', '⇧⌘Z', doRedo, !redo.length], null,
+      ['Cut', '⌘X', () => { clip = clone(selected()); del(); }, none], ['Copy', '⌘C', () => { clip = clone(selected()); }, none],
+      ['Paste', '⌘V', () => paste(clip, 5), !clip.length], ['Duplicate', '⌘D', () => paste(selected(), 5), none], ['Delete', '⌫', del, none], null,
       ['Select all', '⌘A', selectAll, !design.objs.length]]);
   };
   $('#bn-pic').onclick = pickFile;
