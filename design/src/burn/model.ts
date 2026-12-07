@@ -6,7 +6,7 @@
 // The engraver counts from its own zero corner (Machine settings); toMachine() turns one into the other.
 
 export type P2 = [number, number];
-export type Kind = 'rect' | 'ellipse' | 'polygon' | 'path' | 'svg' | 'text' | 'image';
+export type Kind = 'rect' | 'ellipse' | 'polygon' | 'path' | 'svg' | 'text' | 'image' | 'template';
 export type Origin = 'front-left' | 'front-right' | 'rear-left' | 'rear-right';
 export type Mode = 'line' | 'fill' | 'image';
 export type Shade = 'dots' | 'gray' | 'threshold';
@@ -27,6 +27,7 @@ export interface Obj {
   text?: string; font?: string; bold?: boolean; italic?: boolean; align?: 'left' | 'center' | 'right';
   asset?: string;            // image: key into Design.assets
   group?: string;            // objects sharing this are one group: picked and lined up as one
+  tpl?: string;              // template: the name of the template on the Templates shelf it is a linked copy of
   name?: string;
 }
 
@@ -40,6 +41,7 @@ export interface Layer {
   interval: number;          // fill / image: mm between scan lines
   shade: Shade;              // image: how greys are made
   on: boolean;               // burn it, or leave it out
+  guide?: boolean;           // the Guide layer: frames and marks that are never engraved
 }
 
 export interface Design {
@@ -74,8 +76,16 @@ export function newLayer(n: number, mode: Mode = 'line'): Layer {
     power: mode === 'line' ? 80 : 60, speed: mode === 'line' ? 600 : 3000, passes: 1, interval: 0.1, shade: 'dots', on: true };
 }
 
+/** Every design has one Guide layer, first in the list: what is on it shows on the sheet and is never engraved (owner's rule). */
+export const GUIDE = 'guide';
+export function guideLayer(): Layer {
+  return { id: GUIDE, name: 'Guide', color: '#00a3c7', mode: 'line', power: 0, speed: 1000, passes: 1, interval: 0.1, shade: 'dots', on: false, guide: true };
+}
+/** The layer new work goes on when nothing says otherwise: the first that is not the Guide. */
+export const mainLayer = (d: Design): Layer => d.layers.find((l) => !l.guide) || d.layers[0];
+
 export function newDesign(name = 'Untitled'): Design {
-  return { v: 1, name, objs: [], layers: [newLayer(0)], assets: {} };
+  return { v: 1, name, objs: [], layers: [guideLayer(), newLayer(0)], assets: {} };
 }
 
 /** A saved design, made safe to use (old or hand-edited files included). */
@@ -88,10 +98,13 @@ export function readDesign(raw: unknown): Design {
     out.layers = d.layers.map((l, i) => ({ ...newLayer(i), ...l, power: num(l.power, 50, 0, 100), speed: num(l.speed, 1000, 10, 60000),
       passes: Math.round(num(l.passes, 1, 1, 50)), interval: num(l.interval, 0.1, 0.03, 5), on: l.on !== false }));
   }
+  const old = out.layers.find((l) => l.id === GUIDE);
+  out.layers = [{ ...guideLayer(), ...(old && typeof old.color === 'string' ? { color: old.color } : {}) }, ...out.layers.filter((l) => l.id !== GUIDE).map((l) => ({ ...l, guide: undefined }))];
+  if (out.layers.length < 2) out.layers.push(newLayer(0));
   const ids = new Set(out.layers.map((l) => l.id));
   out.objs = d.objs.filter((o) => o && typeof o === 'object' && typeof o.kind === 'string').map((o) => ({ ...o,
     id: typeof o.id === 'string' ? o.id : newId(), x: num(o.x, 0), y: num(o.y, 0), w: num(o.w, 10, 0.01), h: num(o.h, 10, 0.01), rot: num(o.rot, 0),
-    layer: ids.has(o.layer) ? o.layer : out.layers[0].id }));
+    layer: ids.has(o.layer) ? o.layer : out.layers[1].id })).filter((o) => o.kind !== 'template' || (typeof o.tpl === 'string' && !!o.tpl));
   out.assets = d.assets && typeof d.assets === 'object' ? { ...d.assets } : {};
   if (d.bed && d.bed.w > 0 && d.bed.h > 0) out.bed = { w: d.bed.w, h: d.bed.h };
   if (typeof d.thumb === 'string') out.thumb = d.thumb;
@@ -230,7 +243,49 @@ export function fits(d: Design, m: Pick<Machine, 'width' | 'height' | 'name'> & 
   const near = burnt.filter((o) => { const [x0, y0, x1, y1] = box(o), a = toMachine(mm, [x0, y0]), c = toMachine(mm, [x1, y1]); return Math.min(a[0], c[0]) < ex - 0.01 || Math.min(a[1], c[1]) < ey - 0.01; });
   return near.length ? `${near.length === 1 ? 'One object is' : `${near.length} objects are`} too close to ${m.name}'s zero corner: keep ${fmt(ex)} mm clear in X and ${fmt(ey)} mm in Y (the shaded strips).` : '';
 }
-export const layerOf = (d: Design, o: Obj): Layer => d.layers.find((l) => l.id === o.layer) || d.layers[0];
+export const layerOf = (d: Design, o: Obj): Layer => d.layers.find((l) => l.id === o.layer) || mainLayer(d);
+
+// ------------------------------------------------------------------ templates
+// A template is a design on the Templates shelf. Placed on a sheet it is ONE object (kind 'template', `tpl` = its
+// name) that stays linked: it holds no copy of the contents, so changing the template changes every placed copy.
+// The copy can be moved and turned, not stretched. For burning, checking and tracing, the sheet is flattened first.
+
+/** The box a template takes up: everything in it, its Guide frames included. */
+export function templateBox(t: Design): [number, number, number, number] | null { return boxOf(t.objs.filter((o) => o.kind !== 'template')); }
+
+/** One placed copy as ordinary objects on the bed. `key` goes in front of its layer and picture names. */
+export function instanceObjs(o: Obj, t: Design, key: string): Obj[] {
+  const b = templateBox(t);
+  if (!b) return [];
+  const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+  return t.objs.filter((c) => c.kind !== 'template').map((c) => {
+    const [x, y] = place(o, c.x - cx, c.y - cy);
+    return { ...c, id: `${o.id}~${c.id}`, x, y, rot: c.rot + o.rot, group: o.id,
+      layer: layerOf(t, c).guide ? GUIDE : `${key}~${layerOf(t, c).id}`, ...(c.asset ? { asset: `${key}~${c.asset}` } : {}) };
+  });
+}
+
+/** The sheet with every placed template turned into its objects (its own layers and settings come along).
+ *  A copy whose template is not in `lib` is left out; `missing()` names those. */
+export function expand(d: Design, lib: Record<string, Design | undefined>): Design {
+  if (!d.objs.some((o) => o.kind === 'template')) return d;
+  const out: Design = { ...d, objs: [], layers: [...d.layers], assets: { ...d.assets } };
+  const have = new Set(out.layers.map((l) => l.id));
+  for (const o of d.objs) {
+    if (o.kind !== 'template') { out.objs.push(o); continue; }
+    const t = o.tpl ? lib[o.tpl] : undefined;
+    if (!t) continue;
+    for (const l of t.layers) {
+      const id = `${o.tpl}~${l.id}`;
+      if (!l.guide && !have.has(id)) { have.add(id); out.layers.push({ ...l, id, name: `${o.tpl}: ${l.name}` }); }
+    }
+    for (const [k, v] of Object.entries(t.assets)) out.assets[`${o.tpl}~${k}`] = v;
+    out.objs.push(...instanceObjs(o, t, o.tpl!));
+  }
+  return out;
+}
+/** Names of the templates a sheet uses. */
+export const templatesIn = (d: Design): string[] => [...new Set(d.objs.filter((o) => o.kind === 'template' && o.tpl).map((o) => o.tpl!))];
 
 // ------------------------------------------------------------------ G-code
 

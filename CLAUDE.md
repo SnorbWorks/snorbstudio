@@ -303,8 +303,23 @@ run on Windows or a real laser.**
   Objects sharing `group` are picked, lined up and spaced as one. The sheet has
   rulers; grid lines at 1 / 10 / 50 / 100 mm, each darker (owner's choice).
 - **Library** (owner: apart from SnorbCAD's): two shelves, Designs
-  (`/studio-api/burn`) and Templates (`/studio-api/burntemplates`; opening one
-  makes a copy).
+  (`/studio-api/burn`) and Templates (`/studio-api/burntemplates`). Save as…
+  asks which.
+- **Guide layer** (owner: "its own zero layer"): every design has one, first
+  in the list (`GUIDE`, `guide: true`); what is on it shows dashed and is
+  never engraved, and it can't be switched on, renamed or removed. Other
+  layers are ticked on or off for the burn. `mainLayer()` is the first real
+  layer: never assume `layers[0]`.
+- **Templates are linked** (owner: the template is the master). A placed copy
+  is ONE object (`kind: 'template'`, `tpl` = the template's name) holding no
+  contents; it moves, turns, copies and pastes, and can't be stretched. The
+  page reads each used template from the shelf (`tpls`), draws from it, and
+  `expand()` flattens the sheet for the job, the bed check and the
+  fingerprint; Prepare reads templates fresh. The **Template** view (third
+  button, or double-click a copy) opens a template with the design stashed
+  behind it; leaving saves it and every copy follows, on every design.
+  **Unlink** turns a copy into ordinary objects (layers `free.<name>~…`). A
+  template can't hold another template.
 - Not built yet: outline-only lettering, node editing, the live trail is drawn
   from position polls (coarse on fast scans), real-machine tests.
 

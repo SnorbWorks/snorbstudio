@@ -1,7 +1,7 @@
 // SnorbBurn: the design on the bed, the engraver's own coordinates, and the G-code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_MACHINE, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './build/burn/model.mjs';
+import { DEFAULT_MACHINE, GUIDE, expand, instanceObjs, layerOf, mainLayer, templateBox, templatesIn, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './build/burn/model.mjs';
 
 const M = { ...DEFAULT_MACHINE, name: 'Test', width: 300, height: 200, maxS: 1000, maxFeed: 6000 };
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -121,15 +121,15 @@ test('dots: every pixel ends black or white and the average grey is kept', () =>
 });
 
 test('fits: says when something reaches past the bed, ignores layers that are off', () => {
-  const d = newDesign('t'); const L = d.layers[0].id;
+  const d = newDesign('t'); const L = d.layers[1].id;
   d.objs.push(obj({ layer: L }));
   assert.equal(fits(d, M), '');
   d.objs.push(obj({ id: 'b', layer: L, x: 295 }));
   assert.match(fits(d, M), /One object reaches past the edge of Test's bed \(300 × 200 mm\)/);
-  d.layers[0].on = false;
+  d.layers[1].on = false;
   assert.equal(fits(d, M), '');
   // an engraver whose zero is on its switches: keep clear of that corner (object box x 40..60, y 35..45 drawn)
-  const e = newDesign('e'); e.objs.push(obj({ layer: e.layers[0].id }));
+  const e = newDesign('e'); e.objs.push(obj({ layer: e.layers[1].id }));
   assert.equal(fits(e, { ...M, origin: 'rear-left', edgeX: 6, edgeY: 6 }), '');
   assert.match(fits(e, { ...M, origin: 'rear-left', edgeX: 6, edgeY: 36 }), /too close to Test's zero corner/);
   assert.equal(fits(e, { ...M, origin: 'front-left', edgeX: 6, edgeY: 36 }), '');     // from the front it is 155 mm away
@@ -139,7 +139,7 @@ test('a saved design is made safe when read back', () => {
   const d = readDesign({ name: 'x', objs: [{ kind: 'rect', x: 'no', w: -5, layer: 'gone' }, null, 5], layers: [{ id: 'k', power: 900, speed: 1, passes: 0.2 }] });
   assert.equal(d.objs.length, 1);
   assert.equal(d.objs[0].x, 0); assert.ok(d.objs[0].w > 0); assert.equal(d.objs[0].layer, 'k');
-  assert.equal(d.layers[0].power, 100); assert.equal(d.layers[0].speed, 10); assert.equal(d.layers[0].passes, 1);
+  assert.equal(d.layers[1].power, 100); assert.equal(d.layers[1].speed, 10); assert.equal(d.layers[1].passes, 1);
   assert.throws(() => readDesign({ nope: 1 }));
   assert.equal(clock(3725), '1 h 02 min'); assert.equal(clock(75), '1 min 15 s'); assert.equal(clock(9), '9 s');
 });
@@ -164,4 +164,40 @@ test('spreading out: by centres or by gaps, evenly or a set distance apart', () 
   assert.deepEqual(spread([[50, 60], [0, 10], [12, 32]], 'gap', 5), [-10, 0, 3]);
   assert.deepEqual(spread([[0, 10], [12, 32]], 'centre', 40), [0, 23]);
   assert.deepEqual(spread([[0, 10], [12, 32]], 'centre'), [0, 0]);              // two things: nothing to even out
+});
+
+test('every design has a Guide layer that is never engraved; old files get one', () => {
+  const d = newDesign();
+  assert.equal(d.layers[0].id, GUIDE); assert.equal(d.layers[0].on, false); assert.equal(mainLayer(d).id, d.layers[1].id);
+  const old = readDesign({ name: 'old', objs: [{ id: 'a', kind: 'rect', x: 5, y: 5, w: 4, h: 4, rot: 0, layer: 'L' }], layers: [{ id: 'L', name: 'Cut', color: '#000', mode: 'line', power: 50, speed: 500, passes: 1, interval: 0.1, shade: 'dots', on: true }] });
+  assert.equal(old.layers[0].id, GUIDE); assert.equal(old.layers.length, 2); assert.equal(layerOf(old, old.objs[0]).id, 'L');
+  // a file that tries to switch the Guide layer on does not get its way
+  const sly = readDesign({ name: 's', objs: [], layers: [{ ...d.layers[0], on: true }, d.layers[1]] });
+  assert.equal(sly.layers[0].on, false); assert.equal(sly.layers[0].guide, true);
+});
+
+test('a placed template: its objects land where the copy is, turned with it; the frame is not engraved', () => {
+  const t = newDesign('Tag');
+  const cut = mainLayer(t);
+  t.objs.push({ id: 'frame', kind: 'rect', x: 50, y: 50, w: 100, h: 100, rot: 0, layer: GUIDE },
+    { id: 'logo', kind: 'rect', x: 80, y: 50, w: 10, h: 10, rot: 0, layer: cut.id });
+  assert.deepEqual(templateBox(t), [0, 0, 100, 100]);
+  const sheet = newDesign('Sheet');
+  sheet.objs.push({ id: 'i1', kind: 'template', tpl: 'Tag', x: 200, y: 100, w: 100, h: 100, rot: 0, layer: mainLayer(sheet).id },
+    { id: 'i2', kind: 'template', tpl: 'Tag', x: 200, y: 300, w: 100, h: 100, rot: 90, layer: mainLayer(sheet).id },
+    { id: 'gone', kind: 'template', tpl: 'Lost', x: 0, y: 0, w: 10, h: 10, rot: 0, layer: mainLayer(sheet).id });
+  assert.deepEqual(templatesIn(sheet), ['Tag', 'Lost']);
+  const flat = expand(sheet, { Tag: t });
+  assert.equal(flat.objs.length, 4);                       // two copies of two objects; the lost one is left out
+  const logo1 = flat.objs.find((o) => o.id === 'i1~logo'), logo2 = flat.objs.find((o) => o.id === 'i2~logo');
+  near(logo1.x, 230); near(logo1.y, 100);                  // 30 to the right of the copy's middle
+  near(logo2.x, 200); near(logo2.y, 330); assert.equal(logo2.rot, 90);   // a quarter turn clockwise: right becomes down
+  assert.equal(layerOf(flat, logo1).on, true); assert.equal(layerOf(flat, logo1).name, 'Tag: ' + cut.name);
+  assert.equal(layerOf(flat, flat.objs.find((o) => o.id === 'i1~frame')).guide, true);
+  assert.equal(flat.layers.filter((l) => l.id.startsWith('Tag~')).length, 1);   // the template's layer comes along once
+  // changing the template moves every copy
+  t.objs[1].x = 60;
+  near(expand(sheet, { Tag: t }).objs.find((o) => o.id === 'i1~logo').x, 210);
+  assert.equal(expand(newDesign(), {}).objs.length, 0);
+  assert.equal(instanceObjs(sheet.objs[0], newDesign(), 'x').length, 0);
 });

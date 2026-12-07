@@ -539,6 +539,19 @@
 .bn-side-btns { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bn-steps { align-self: stretch; }
 .bn-steps button { flex: 1; padding: 4px 0; font-size: 12px; }
+.bn-guide path { stroke-dasharray: 7 4; }
+.bn-guide text { opacity: .55; }
+.bn-guide image { opacity: .4; }
+.bn-tplbox { stroke: #8a45c7; stroke-width: 1; stroke-dasharray: 2 5; opacity: .7; }
+.bn-tplbox.bn-tplgone { stroke: var(--bad); stroke-dasharray: none; fill: rgba(239, 83, 80, .12) !important; }
+.bn-gtag { width: 16px; text-align: center; color: var(--muted); }
+.bn-tplbar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: #3a2350; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.bn-tplbar[hidden] { display: none; }
+.bn-tplbar span { color: var(--muted); flex: 1; }
+.bn-tpl #bn-mfile { visibility: hidden; }
+.bn-tpl #bn-name { pointer-events: none; }
+.ds-tile-edit { position: absolute; left: 6px; top: 6px; background: var(--card2); border: 1px solid var(--line); color: var(--text); border-radius: 5px; font-size: 11px; padding: 2px 7px; cursor: pointer; }
+.ds-tile-edit:hover { border-color: var(--accent); }
 .bn-mon .bn-left { visibility: hidden; }
 .bn-mon #bn-ctx, .bn-mon #bn-tool, .bn-mon #bn-tabs, .bn-mon #bn-panel, .bn-mon #bn-est { display: none; }
 .bn-mon #bn-name { pointer-events: none; border-color: transparent; background: none; }

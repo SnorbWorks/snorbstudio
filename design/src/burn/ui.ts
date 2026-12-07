@@ -1,7 +1,7 @@
 // SnorbBurn: the tab. The engraver's bed with the design on it; SnorbCAD's drawing tools
 // (no gears or holes); a Properties box that follows what is selected; the laser's controls
 // where SnorbCAD has its 3D view; and a library of its own (Designs and Templates).
-import { Chunk, Design, Layer, Mode, Obj, Outline, P2, Shade, box, boxOf, buildJob, clock, corners, fits, fmt as num, fromOutlines, hit, layerOf, LAYER_COLORS,
+import { Chunk, Design, Layer, Mode, Obj, Outline, P2, Shade, box, boxOf, buildJob, clock, corners, expand, fits, fmt as num, fromOutlines, hit, instanceObjs, layerOf, mainLayer, templateBox, templatesIn, LAYER_COLORS,
   localOutlines, newDesign, newId, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './model.js';
 import { FONTS, loadPictures, picture, rasterise, textSpots, textLayout, textWidth, thumbnail, fontCss } from './raster.js';
 import { Engravers } from './machine.js';
@@ -56,12 +56,13 @@ const html = `
   </div>
   <input class="ds-name" id="bn-name" title="Design name" spellcheck="false">
   <div class="bn-right">
-    <div class="ds-seg" id="bn-view" title="Design: draw and lay out. Monitor: watch a burn (it opens by itself when one starts)"><button data-v="design">Design</button><button data-v="monitor">Monitor</button></div>
+    <div class="ds-seg" id="bn-view" title="Design: draw and lay out. Monitor: watch a burn (it opens by itself when one starts)"><button data-v="design">Design</button><button data-v="template" title="Change a template: every placed copy of it follows">Template</button><button data-v="monitor">Monitor</button></div>
     <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
     <div class="printer-pick" id="bn-pick" title="Which engraver SnorbBurn is working with: click another to switch"></div>
   </div>
   <input type="file" id="bn-file" accept=".svg,.dxf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.snorbburn,image/*" multiple hidden>
 </div>
+<div class="bn-tplbar" id="bn-tplbar" hidden></div>
 <div class="bn-ctx" id="bn-ctx"></div>
 <div class="ds-body">
   <nav class="ds-toolbox" id="bn-tool">
@@ -114,6 +115,37 @@ export function mount(root: HTMLElement, studio: Studio) {
   const panel = $('#bn-panel');
 
   let design: Design = loadDraft() || newDesign();
+  // ---- templates: linked copies. `tpls` holds the templates this sheet uses, as last read from the library.
+  const tpls: Record<string, Design | undefined> = {};
+  const tplSig: Record<string, string> = {};
+  let editing: { name: string; before: string; stash: { design: Design; savedAs: { name: string; shelf: Shelf } | null; undo: string[]; redo: string[]; view: typeof view } } | null = null;
+  const isTpl = (o: Obj) => o.kind === 'template';
+  /** The sheet with placed templates turned into their objects: what is burnt, checked and measured. */
+  const flat = () => expand(design, tpls);
+  const tplUrl = (n: string) => `/studio-api/burntemplates/${encodeURIComponent(n)}.json`;
+  /** Read the templates the sheet uses (again, if `fresh`) and size each placed copy to its template. Returns the names that are gone. */
+  async function loadTemplates(fresh = false): Promise<string[]> {
+    const sheet = design;
+    await Promise.all(templatesIn(sheet).map(async (n) => {
+      if (tpls[n] && !fresh) return;
+      try {
+        const r = await fetch(tplUrl(n), { cache: 'no-store' });
+        if (r.status === 404) { delete tpls[n]; tplSig[n] = 'gone'; return; }
+        if (!r.ok) return;
+        const text = await r.text(), t = readDesign(JSON.parse(text));
+        let a = 5381; for (let i = 0; i < text.length; i += 7) a = (Math.imul(a, 33) + text.charCodeAt(i)) | 0;
+        tpls[n] = t; tplSig[n] = `${text.length}.${a >>> 0}`;
+      } catch { /* keep what was read before */ }
+    }));
+    const gone = new Set<string>();
+    for (const o of sheet.objs) if (isTpl(o)) {
+      const t = tpls[o.tpl!], b = t && templateBox(t);
+      if (!b) { gone.add(o.tpl!); continue; }
+      o.w = b[2] - b[0]; o.h = b[3] - b[1];
+    }
+    if (sheet === design) { draw(); syncBar(); }
+    return [...gone];
+  }
   let savedAs: { name: string; shelf: Shelf } | null = null;
   let sel = new Set<string>();
   let tool: Tool = 'select';
@@ -136,9 +168,16 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   const visible = () => root.offsetParent !== null;
   const syncView = () => {
-    const mon = eng.view === 'monitor';
+    const mon = eng.view === 'monitor', now = mon ? 'monitor' : editing ? 'template' : 'design';
     if (root.classList.contains('bn-mon') !== mon) { root.classList.toggle('bn-mon', mon); if (mon) { sel = new Set(); tool = 'select'; } }
-    root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.classList.toggle('active', b.dataset.v === eng.view));
+    root.classList.toggle('bn-tpl', !!editing);
+    root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.classList.toggle('active', b.dataset.v === now));
+    const bar = $('#bn-tplbar');
+    if (bar.hidden !== !editing || (editing && bar.dataset.n !== editing.name)) {
+      bar.hidden = !editing; bar.dataset.n = editing?.name || '';
+      bar.replaceChildren(...(editing ? [el('b', {}, `Template: ${editing.name}`), el('span', {}, 'Every placed copy follows what you change here, on every design.'),
+        el('button', { class: 'btn sm primary', title: 'Save the template and go back to the design', onclick: () => { leaveTemplate(); } }, 'Done')] : []));
+    }
   };
   const eng = new Engravers(toast, (what) => {
     syncView();
@@ -152,14 +191,14 @@ export function mount(root: HTMLElement, studio: Studio) {
   // Prepare: the engraver's button asks for these. The fingerprint changes whenever the sheet (or the bed it is for) does.
   let fpOf = '', fpIs = '';
   const fingerprint = () => {
-    const m = eng.bed, src = snapshot().replace(/^\{"name":"(?:[^"\\]|\\.)*",/, '{') + `|${m.width}x${m.height}${m.origin}|${m.maxS}|${m.maxFeed}`;
+    const m = eng.bed, src = snapshot().replace(/^\{"name":"(?:[^"\\]|\\.)*",/, '{') + `|${m.width}x${m.height}${m.origin}|${m.maxS}|${m.maxFeed}|${templatesIn(design).map((n) => n + (tplSig[n] || '')).join(',')}`;
     if (src !== fpOf) { fpOf = src; let a = 2166136261, b = 5381; for (let i = 0; i < src.length; i++) { const c = src.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; } fpIs = (a >>> 0).toString(36) + (b >>> 0).toString(36) + src.length.toString(36); }
     return fpIs;
   };
-  eng.sheet = () => ({ fp: fingerprint(), empty: !design.objs.some((o) => layerOf(design, o).on) });
+  eng.sheet = () => { const d = flat(); return { fp: fingerprint(), empty: !d.objs.some((o) => layerOf(d, o).on) }; };
   eng.prepare = async () => {
     try {
-      const fp = fingerprint(), j = await makeJob();
+      const j = await makeJob(), fp = fingerprint();
       if (await eng.sendJob(design.name, j.gcode, j.seconds, fp)) toast(`"${design.name}" is prepared on ${eng.bed.name}: about ${clock(j.seconds)}.${eng.local ? '' : ` Start it at ${eng.bed.name}.`}`, 'ok');
     } catch (e) { toast((e as Error).message, 'err'); }
   };
@@ -187,6 +226,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   const snapshot = () => JSON.stringify({ name: design.name, objs: design.objs, layers: design.layers });
   function saveDraft() {
+    if (editing) return;
     try { localStorage.setItem(DRAFT, JSON.stringify(design)); }
     catch { try { localStorage.setItem(DRAFT, JSON.stringify({ ...design, objs: design.objs.filter((o) => o.kind !== 'image'), assets: {} })); } catch { /* full */ } }
   }
@@ -202,14 +242,14 @@ export function mount(root: HTMLElement, studio: Studio) {
   const doUndo = () => { const s = undo.pop(); if (s) { redo.push(snapshot()); restore(s); } };
   const doRedo = () => { const s = redo.pop(); if (s) { undo.push(snapshot()); restore(s); } };
   const selected = () => design.objs.filter((o) => sel.has(o.id));
-  const curLayer = () => (selected()[0] ? layerOf(design, selected()[0]) : design.layers.find((l) => l.id === lastLayer) || design.layers[0]);
-  let lastLayer = design.layers[0].id;
+  const curLayer = () => (selected()[0] ? layerOf(design, selected()[0]) : design.layers.find((l) => l.id === lastLayer) || mainLayer(design));
+  let lastLayer = mainLayer(design).id;
   /** The layer new outlines go in: the one in use, unless that is a pictures layer. */
   function drawLayer(): Layer {
     const l = curLayer();
     if (l.mode !== 'image') return l;
-    let other = design.layers.find((x) => x.mode !== 'image');
-    if (!other) { other = newLayer(design.layers.length); design.layers.push(other); }
+    let other = design.layers.find((x) => x.mode !== 'image' && !x.guide);
+    if (!other) { other = newLayer(design.layers.length - 1); design.layers.push(other); }
     return other;
   }
 
@@ -229,7 +269,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     parts.push(`${design.objs.length} object${design.objs.length === 1 ? '' : 's'}`);
     if (s.length) { const b = boxOf(s)!; parts.push(`${s.length} selected: ${show(b[2] - b[0])} × ${show(b[3] - b[1])} ${units}`); }
     if (at) { const m = toMachine(eng.bed, at); parts.push(`X ${show(m[0])}  Y ${show(m[1])}`); }
-    const bad = fits(design, eng.bed);
+    const bad = fits(flat(), eng.bed);
     if (bad) parts.push(`⚠ ${bad}`);
     if (estimate) parts.push(estimate);
     $('#bn-status').textContent = parts.join('   ·   ');
@@ -298,11 +338,23 @@ export function mount(root: HTMLElement, studio: Studio) {
     gBed.append(label);
   }
 
-  function drawObj(o: Obj): SVGElement {
-    const l = layerOf(design, o);
-    const g = sv('g', { transform: `translate(${o.x} ${o.y}) rotate(${o.rot})`, 'data-id': o.id, class: `bn-obj${l.on ? '' : ' bn-off'}` });
+  function drawObj(o: Obj, d: Design = design): SVGElement {
+    const l = layerOf(d, o);
+    const g = sv('g', { transform: `translate(${o.x} ${o.y}) rotate(${o.rot})`, 'data-id': o.id, class: `bn-obj${l.on || l.guide ? '' : ' bn-off'}${l.guide ? ' bn-guide' : ''}` });
+    if (o.kind === 'template') {
+      // a linked copy: the template's own objects, drawn from the template as last read
+      const t = o.tpl ? tpls[o.tpl] : undefined, tb = t && templateBox(t);
+      g.setAttribute('class', 'bn-obj bn-tplobj');
+      g.append(sv('rect', { x: -o.w / 2, y: -o.h / 2, width: o.w, height: o.h, fill: 'transparent', class: `bn-tplbox${tb ? '' : ' bn-tplgone'}`, 'vector-effect': 'non-scaling-stroke' }));
+      if (t && tb) {
+        const inner = sv('g', { transform: `translate(${-(tb[0] + tb[2]) / 2} ${-(tb[1] + tb[3]) / 2})`, 'pointer-events': 'none' });
+        for (const c of t.objs) if (c.kind !== 'template') inner.append(drawObj(c, t));
+        g.append(inner);
+      }
+      return g;
+    }
     if (o.kind === 'image') {
-      const src = o.asset && design.assets[o.asset];
+      const src = o.asset && d.assets[o.asset];
       if (src) { const im = sv('image', { x: -o.w / 2, y: -o.h / 2, width: o.w, height: o.h, preserveAspectRatio: 'none' }); im.setAttributeNS('http://www.w3.org/1999/xlink', 'href', src); im.setAttribute('href', src); g.append(im); }
       g.append(sv('rect', { x: -o.w / 2, y: -o.h / 2, width: o.w, height: o.h, fill: 'none', stroke: l.color, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', 'stroke-dasharray': '3 3', opacity: .6 }));
     } else if (o.kind === 'text') {
@@ -412,7 +464,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   function draw() {
     setView(); drawBed(); drawRulers();
-    gObjs.replaceChildren(...design.objs.map(drawObj));
+    gObjs.replaceChildren(...design.objs.map((o) => drawObj(o)));
     drawSel(); drawLive(); drawTemp();
   }
   function drawTemp() {
@@ -465,7 +517,7 @@ export function mount(root: HTMLElement, studio: Studio) {
           // pictures get a layer of their own kind (scanned in dots), made the first time one is needed
           let l = design.layers.find((x) => x.mode === 'image');
           if (!n) mark();
-          if (!l) { l = newLayer(design.layers.length, 'image'); l.name = 'Pictures'; design.layers.push(l); }
+          if (!l) { l = newLayer(design.layers.length - 1, 'image'); l.name = 'Pictures'; design.layers.push(l); }
           const o: Obj = { id: newId(), kind: 'image', x: centre[0], y: centre[1], w, h: hh, rot: 0, layer: l.id, lock: true, asset: key, name: f.name.replace(/\.\w+$/, '') };
           design.objs.push(o); if (!n) sel = new Set([o.id]); else sel.add(o.id); n++;
         } else toast(`${f.name}: SnorbBurn can bring in JPG, PNG, GIF, WebP, BMP, SVG and DXF.`, 'err');
@@ -500,7 +552,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       // lettering is filled in: it goes in a Fill layer (made the first time one is needed)
       if (curLayer().mode !== 'fill') {
         let fl = design.layers.find((l) => l.mode === 'fill');
-        if (!fl) { fl = newLayer(design.layers.length, 'fill'); fl.name = 'Fill'; design.layers.push(fl); }
+        if (!fl) { fl = newLayer(design.layers.length - 1, 'fill'); fl.name = 'Fill'; design.layers.push(fl); }
         o.layer = fl.id;
       }
       setText(o); add(o); tool = 'select'; tab = 'props'; changed();
@@ -517,6 +569,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     const hEl = (ev.target as Element).closest('[data-h]');
     if (hEl && sel.size) {
       const name = hEl.getAttribute('data-h')!;
+      if (name !== 'rot' && selected().some(isTpl)) { toast('A placed template keeps its size. To resize it, change the template itself.', 'err'); return; }
       drag = { kind: name === 'rot' ? 'rotate' : 'resize', start: p, before: clone(selected()), handle: name, moved: false, marked: false, box: boxOf(selected())! };
       return;
     }
@@ -604,7 +657,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       gTemp.replaceChildren(sv('rect', { x: Math.min(p[0], d.start[0]), y: Math.min(p[1], d.start[1]), width: Math.abs(dx), height: Math.abs(dy), class: 'ds-marquee', 'vector-effect': 'non-scaling-stroke' }));
       return;
     }
-    gObjs.replaceChildren(...design.objs.map(drawObj)); drawSel(); status(p);
+    gObjs.replaceChildren(...design.objs.map((o) => drawObj(o))); drawSel(); status(p);
     if (d.kind !== 'shape') liveFields();
   });
 
@@ -640,6 +693,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   svg.addEventListener('dblclick', (ev) => {
     if (tool === 'line' && pen) { pen.pop(); finishPen(false); return; }
     const o = topAt(pt(ev));
+    if (o && isTpl(o)) { editTemplate(o.tpl!); return; }
     if (o && o.kind === 'text') { tab = 'props'; renderPanel(); const t = panel.querySelector<HTMLTextAreaElement>('#bn-text'); t?.focus(); t?.select(); }
   });
   svg.addEventListener('wheel', (ev) => {
@@ -664,7 +718,12 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const del = () => { if (!sel.size) return; mark(); design.objs = design.objs.filter((o) => !sel.has(o.id)); sel = new Set(); changed(); };
-  const paste = (src: Obj[], shift: number) => { if (!src.length) return; mark(); const c = recopy(src, shift); design.objs.push(...c); sel = new Set(c.map((o) => o.id)); changed(); };
+  const paste = (src: Obj[], shift: number) => {
+    if (!src.length) return;
+    if (editing && src.some(isTpl)) { toast('A template can not hold another template.', 'err'); return; }
+    mark(); const c = recopy(src, shift); design.objs.push(...c); sel = new Set(c.map((o) => o.id)); changed();
+    if (c.some(isTpl)) loadTemplates();
+  };
   window.addEventListener('keydown', (ev) => {
     if (!visible() || typing(ev.target) || document.querySelector('.ds-modal')) return;
     const cmd = ev.metaKey || ev.ctrlKey, key = ev.key.toLowerCase();
@@ -721,7 +780,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   const setters = (s: Obj[]): Record<string, (v: number) => unknown> => ({
     x: (v) => edit(() => moveTo(s, fromL(v), null)), y: (v) => edit(() => moveTo(s, null, fromL(v))),
-    w: (v) => v > 0 && edit(() => resizeTo(s, fromL(v), null)), h: (v) => v > 0 && edit(() => resizeTo(s, null, fromL(v))),
+    w: (v) => v > 0 && !s.some(isTpl) && edit(() => resizeTo(s, fromL(v), null)), h: (v) => v > 0 && !s.some(isTpl) && edit(() => resizeTo(s, null, fromL(v))),
     rot: (v) => edit(() => { s[0].rot = ((v % 360) + 360) % 360; }),
   });
   const ALIGNS: [string, string][] = [['left', 'Left edges'], ['hcenter', 'Centres, side to side'], ['right', 'Right edges'], ['top', 'Top edges'], ['vmiddle', 'Middles, up and down'], ['bottom', 'Bottom edges']];
@@ -837,6 +896,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
 
   function layerFields(l: Layer, host: HTMLElement) {
+    if (l.guide) { host.append(el('p', { class: 'ds-note' }, 'The Guide layer is never engraved. Use it for frames, the edge of the material and other marks that help you place things.')); return; }
     const set = (fn: () => void) => edit(fn);
     host.append(el('div', { class: 'ds-field' }, el('span', {}, 'Burn as'), seg<Mode>([['line', 'Line'], ['fill', 'Fill'], ['image', 'Picture']], l.mode, (v) => set(() => { l.mode = v; if (v !== 'line' && l.speed < 1000) l.speed = 3000; if (v === 'line' && l.speed > 2000) l.speed = 600; }))));
     host.append(el('p', { class: 'ds-note' }, l.mode === 'line' ? 'The laser follows the outlines.' : l.mode === 'fill' ? 'Shapes and text are filled in solid, scanned side to side.' : 'Pictures are scanned side to side; their greys become dots, shades or plain black and white.'));
@@ -855,14 +915,23 @@ export function mount(root: HTMLElement, studio: Studio) {
         el('p', { class: 'ds-note' }, 'Draw with the tools on the left, or bring in a picture or drawing with Import. Click something to see and change where it is, how big, and how it is burnt.'),
         el('div', { class: 'ds-h' }, 'Bed'),
         el('p', { class: 'ds-note' }, `${b.name}: ${show(b.width)} × ${show(b.height)} ${units}, zero at the ${b.origin.replace('-', ' ')} corner. Change these in the Machine tab.`));
-      const bad = fits(design, b);
+      const bad = fits(flat(), b);
       if (bad) panel.append(el('p', { class: 'ds-note ds-warn' }, bad));
       return;
     }
     const one = s.length === 1 ? s[0] : null, g = geom(s);
-    const kinds: Record<string, string> = { rect: 'Rectangle', ellipse: 'Circle', polygon: 'Polygon', path: 'Line', svg: 'Drawing', text: 'Text', image: 'Picture' };
+    const kinds: Record<string, string> = { rect: 'Rectangle', ellipse: 'Circle', polygon: 'Polygon', path: 'Line', svg: 'Drawing', text: 'Text', image: 'Picture', template: 'Template' };
     const us = unitsOf(s), set = setters(s);
     panel.append(el('div', { class: 'ds-h' }, one ? `${kinds[one.kind]}${one.name ? `: ${one.name}` : ''}` : us.length === 1 ? `Group of ${s.length} objects` : `${s.length} objects${s.some((o) => o.group) ? ` (${us.length} with groups as one)` : ''}`));
+    if (one && isTpl(one)) {
+      const t = tpls[one.tpl!];
+      panel.append(el('p', { class: `ds-note${t ? '' : ' ds-warn'}` }, t ? 'A linked copy. Change the template and every copy of it follows, on every design.' : `The template "${one.tpl}" is not in the library any more, so this copy is empty.`),
+        el('div', { class: 'ds-btnrow' },
+          el('button', { class: 'btn sm', disabled: !t, title: 'Open the template to change it (or double-click the copy)', onclick: () => editTemplate(one.tpl!) }, 'Edit the template'),
+          el('button', { class: 'btn sm ghost', disabled: !t, title: 'Turn this copy into ordinary objects that no longer follow the template', onclick: () => unlink([one]) }, 'Unlink this copy')));
+    } else if (s.some(isTpl)) {
+      panel.append(el('div', { class: 'ds-btnrow' }, el('button', { class: 'btn sm ghost', title: 'Turn the picked template copies into ordinary objects that no longer follow their templates', onclick: () => unlink(s.filter(isTpl)) }, 'Unlink the template copies')));
+    }
     panel.append(el('div', { class: 'ds-field bn-reffield', title: 'Which point of the selection X and Y are measured at' }, el('span', {}, 'Measure at'), refGrid()));
     const at = "counted from the engraver's zero corner, at the dot picked above";
     panel.append(field('X', show(g.x), units, set.x, `X, ${at}`, 'x'), field('Y', show(g.y), units, set.y, `Y, ${at}`, 'y'),
@@ -921,6 +990,8 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
 
     // how it is burnt: its colour (layer), and that colour's settings
+    if (s.every(isTpl)) panel.append(el('div', { class: 'ds-h' }, 'Burn'), el('p', { class: 'ds-note' }, 'A template carries its own colours and burn settings. Change them in the template.'));
+    else {
     panel.append(el('div', { class: 'ds-h' }, 'Burn'));
     const chips = el('div', { class: 'bn-chips' });
     const mine = new Set(s.map((o) => layerOf(design, o).id));
@@ -928,7 +999,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       const c = el('button', { class: `bn-chip${mine.has(l.id) ? ' active' : ''}`, title: `${l.name}: ${l.mode === 'line' ? 'line' : l.mode === 'fill' ? 'fill' : 'picture'}, ${num(l.power)}% at ${num(l.speed)} mm/min`, onclick: () => edit(() => { for (const o of s) o.layer = l.id; lastLayer = l.id; }) });
       c.style.background = l.color; chips.append(c);
     }
-    chips.append(el('button', { class: 'bn-chip bn-chip-new', title: 'A new colour with its own burn settings', onclick: () => edit(() => { const l = newLayer(design.layers.length, s.every((o) => o.kind === 'image') ? 'image' : s.every((o) => o.kind === 'text') ? 'fill' : 'line'); design.layers.push(l); for (const o of s) o.layer = l.id; lastLayer = l.id; }) }, '+'));
+    chips.append(el('button', { class: 'bn-chip bn-chip-new', title: 'A new colour with its own burn settings', onclick: () => edit(() => { const l = newLayer(design.layers.length - 1, s.every((o) => o.kind === 'image') ? 'image' : s.every((o) => o.kind === 'text') ? 'fill' : 'line'); design.layers.push(l); for (const o of s) o.layer = l.id; lastLayer = l.id; }) }, '+'));
     panel.append(chips);
     if (mine.size === 1) {
       const l = design.layers.find((x) => x.id === [...mine][0])!;
@@ -938,6 +1009,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       if (s.some((o) => o.kind === 'text') && l.mode === 'line') panel.append(el('p', { class: 'ds-note ds-warn' }, 'Text is always filled in for now; outline-only lettering is not built yet.'));
       if (s.some((o) => o.kind === 'image') && l.mode !== 'image') panel.append(el('p', { class: 'ds-note ds-warn' }, 'A picture in this colour is scanned as dots.'));
     } else panel.append(el('p', { class: 'ds-note' }, 'These are in different colours. Pick one colour to give them the same burn settings.'));
+    }
 
     panel.append(el('div', { class: 'ds-h' }, 'Arrange'));
     panel.append(el('div', { class: 'ds-btnrow' },
@@ -953,31 +1025,31 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
 
   function renderLayers() {
-    panel.append(el('div', { class: 'ds-h' }, 'Layers'), el('p', { class: 'ds-note' }, 'Each colour has its own burn settings. They run from the top down; click one to change it.'));
+    panel.append(el('div', { class: 'ds-h' }, 'Layers'), el('p', { class: 'ds-note' }, 'Each colour has its own burn settings. They run from the top down; click one to change it. Untick one to leave it out of the burn. The Guide layer is never engraved.'));
     design.layers.forEach((l, i) => {
       const count = design.objs.filter((o) => layerOf(design, o).id === l.id).length;
       const on = el('input', { type: 'checkbox', title: 'Burn this colour, or leave it out of the job' }) as HTMLInputElement; on.checked = l.on;
       on.addEventListener('change', () => edit(() => { l.on = on.checked; }));
       const chip = el('input', { type: 'color', value: l.color, class: 'bn-color', title: 'Its colour on the sheet' }) as HTMLInputElement;
       chip.addEventListener('change', () => edit(() => { l.color = chip.value; }));
-      const name = el('input', { value: l.name, class: 'bn-lname', spellcheck: 'false' }) as HTMLInputElement;
+      const name = el('input', { value: l.name, class: 'bn-lname', spellcheck: 'false' }) as HTMLInputElement; name.disabled = !!l.guide;
       name.addEventListener('change', () => edit(() => { l.name = name.value.trim() || l.name; }));
       const open = openLayer === l.id;
       const row = el('div', { class: `bn-layer${open ? ' open' : ''}` },
-        el('div', { class: 'bn-lrow' }, on, chip, name,
-          el('span', { class: 'bn-lsum', onclick: () => { openLayer = open ? '' : l.id; renderPanel(); } }, `${l.mode === 'line' ? 'Line' : l.mode === 'fill' ? 'Fill' : 'Picture'} · ${num(l.power)}% · ${count}`),
-          el('button', { class: 'ds-ibtn', title: 'Earlier', disabled: i === 0, onclick: () => edit(() => { design.layers.splice(i - 1, 0, design.layers.splice(i, 1)[0]); }) }, '↑'),
-          el('button', { class: 'ds-ibtn', title: 'Later', disabled: i === design.layers.length - 1, onclick: () => edit(() => { design.layers.splice(i + 1, 0, design.layers.splice(i, 1)[0]); }) }, '↓')));
+        el('div', { class: 'bn-lrow' }, l.guide ? el('span', { class: 'bn-gtag', title: 'Shown on the sheet, never engraved' }, '⊘') : on, chip, name,
+          el('span', { class: 'bn-lsum', onclick: () => { openLayer = open ? '' : l.id; renderPanel(); } }, l.guide ? `Not engraved · ${count}` : `${l.mode === 'line' ? 'Line' : l.mode === 'fill' ? 'Fill' : 'Picture'} · ${num(l.power)}% · ${count}`),
+          el('button', { class: 'ds-ibtn', title: 'Earlier', disabled: i <= 1 || !!l.guide, onclick: () => edit(() => { design.layers.splice(i - 1, 0, design.layers.splice(i, 1)[0]); }) }, '↑'),
+          el('button', { class: 'ds-ibtn', title: 'Later', disabled: !!l.guide || i === design.layers.length - 1, onclick: () => edit(() => { design.layers.splice(i + 1, 0, design.layers.splice(i, 1)[0]); }) }, '↓')));
       if (open) {
         const body = el('div', { class: 'bn-lbody' }); layerFields(l, body);
         body.append(el('div', { class: 'ds-btnrow' },
           el('button', { class: 'btn sm ghost', disabled: !count, onclick: () => { sel = new Set(design.objs.filter((o) => layerOf(design, o).id === l.id).map((o) => o.id)); tool = 'select'; draw(); syncBar(); } }, 'Select what is in it'),
-          el('button', { class: 'btn sm ghost', disabled: count > 0 || design.layers.length < 2, title: count ? 'Only an empty layer can be removed' : '', onclick: () => edit(() => { design.layers = design.layers.filter((x) => x !== l); }) }, 'Remove')));
+          el('button', { class: 'btn sm ghost', disabled: count > 0 || !!l.guide || design.layers.length < 3, title: l.guide ? 'The Guide layer always stays' : count ? 'Only an empty layer can be removed' : '', onclick: () => edit(() => { design.layers = design.layers.filter((x) => x !== l); }) }, 'Remove')));
         row.append(body);
       }
       panel.append(row);
     });
-    panel.append(el('div', { class: 'ds-btnrow' }, el('button', { class: 'btn sm', onclick: () => edit(() => { const l = newLayer(design.layers.length); design.layers.push(l); openLayer = l.id; }) }, 'Add a layer')));
+    panel.append(el('div', { class: 'ds-btnrow' }, el('button', { class: 'btn sm', onclick: () => edit(() => { const l = newLayer(design.layers.length - 1); design.layers.push(l); openLayer = l.id; }) }, 'Add a layer')));
   }
   let openLayer = '';
   let distStep = 5, distBy: 'gap' | 'centre' = 'gap';
@@ -996,18 +1068,22 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   async function makeJob() {
     const m = eng.bed;
-    const bad = fits(design, m);
+    // placed templates are read fresh, so a burn always uses each template as it is now
+    const gone = await loadTemplates(true);
+    if (gone.length) throw new Error(`The template "${gone[0]}" is not in the library any more. Delete its copies from the sheet, or put the template back.`);
+    const d = flat();
+    const bad = fits(d, m);
     if (bad) throw new Error(bad);
-    await loadPictures(design, design.objs);
+    await loadPictures(d, d.objs);
     const chunks: Chunk[] = [];
-    for (const l of design.layers) {
+    for (const l of d.layers) {
       if (!l.on) continue;
-      const mine = design.objs.filter((o) => layerOf(design, o).id === l.id);
+      const mine = d.objs.filter((o) => layerOf(d, o).id === l.id);
       const pics = mine.filter((o) => o.kind === 'image'), texts = mine.filter((o) => o.kind === 'text'), shapes = mine.filter((o) => o.kind !== 'image' && o.kind !== 'text');
       const open = (o: Obj) => localOutlines(o).some((x) => !x.closed);
-      if (pics.length) { const r = rasterise(design, pics, l.interval, l.mode === 'image' ? l.shade : 'dots'); if (r) chunks.push({ layer: l, raster: r }); }
+      if (pics.length) { const r = rasterise(d, pics, l.interval, l.mode === 'image' ? l.shade : 'dots'); if (r) chunks.push({ layer: l, raster: r }); }
       const solid = [...texts, ...(l.mode === 'line' ? [] : shapes.filter((o) => !open(o)))];
-      if (solid.length) { const r = rasterise(design, solid, l.interval, 'fill'); if (r) chunks.push({ layer: l, raster: r }); }
+      if (solid.length) { const r = rasterise(d, solid, l.interval, 'fill'); if (r) chunks.push({ layer: l, raster: r }); }
       const traced = l.mode === 'line' ? shapes : shapes.filter(open);
       if (traced.length) chunks.push({ layer: l, lines: traced.flatMap(outlines) });
     }
@@ -1027,7 +1103,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   const SHELVES: { id: Shelf; name: string; what: string }[] = [
     { id: 'burn', name: 'Designs', what: 'Finished work, to open and burn again' },
-    { id: 'burntemplates', name: 'Templates', what: 'Layouts to start new designs from; opening one makes a copy' },
+    { id: 'burntemplates', name: 'Templates', what: 'Parts to place on a design, as many copies as you like. Change a template and every copy follows' },
   ];
   function modal(cls: string, ...kids: Node[]) {
     const box2 = el('div', { class: `ds-dialog ${cls}` }, ...kids);
@@ -1039,11 +1115,83 @@ export function mount(root: HTMLElement, studio: Studio) {
     return m;
   }
   function openDesign(d: Design, from: { name: string; shelf: Shelf } | null) {
-    design = d; savedAs = from; sel = new Set(); undo.length = 0; redo.length = 0; lastLayer = design.layers[0].id; pen = null;
-    changed(); fit();
+    if (editing) { toast('Finish with the template first (Done, above the sheet).', 'err'); return; }
+    design = d; savedAs = from; sel = new Set(); undo.length = 0; redo.length = 0; lastLayer = mainLayer(design).id; pen = null;
+    changed(); fit(); loadTemplates(true);
   }
-  async function openLibrary() {
-    let shelf: Shelf = 'burn';
+
+  // ------------------------------------------------------------ templates: place, edit, unlink
+  /** Put a linked copy of a template in the middle of the bed. */
+  async function placeTemplate(name: string) {
+    if (editing) { toast('A template can not hold another template.', 'err'); return; }
+    const before = snapshot();
+    const o: Obj = { id: newId(), kind: 'template', tpl: name, name, x: eng.bed.width / 2, y: eng.bed.height / 2, w: 10, h: 10, rot: 0, layer: mainLayer(design).id };
+    design.objs.push(o);
+    const gone = await loadTemplates(true);
+    if (gone.includes(name)) { design.objs = design.objs.filter((x) => x !== o); toast(`The template "${name}" is empty, so there is nothing to place.`, 'err'); changed(); return; }
+    undo.push(before); redo.length = 0;
+    sel = new Set([o.id]); tool = 'select'; eng.setView('design');
+    changed();
+    toast(`Placed "${name}". Copy and paste it for more; double-click one to change the template.`, 'ok');
+  }
+  /** Open a template in the Template view. The design waits behind it, untouched. */
+  async function editTemplate(name: string) {
+    if (editing) return;
+    let t: Design;
+    try { const r = await fetch(tplUrl(name), { cache: 'no-store' }); if (!r.ok) throw new Error(); t = readDesign(await r.json()); }
+    catch { toast(`The template "${name}" could not be opened.`, 'err'); return; }
+    t.name = name; t.objs = t.objs.filter((o) => o.kind !== 'template');
+    const stash = { design, savedAs, undo: undo.splice(0), redo: redo.splice(0), view: { ...view } };
+    design = t; savedAs = { name, shelf: 'burntemplates' }; sel = new Set(); lastLayer = mainLayer(design).id; pen = null; tool = 'select';
+    editing = { name, before: snapshot(), stash };
+    eng.setView('design'); syncView(); changed(); fit();
+  }
+  /** Leave the Template view: the template is saved if it changed, and every copy on the sheet follows. */
+  async function leaveTemplate(): Promise<boolean> {
+    if (!editing) return true;
+    const e = editing, was = snapshot() !== e.before;
+    if (was) {
+      const st = await put(e.name, 'burntemplates', true).catch(() => 0);
+      if (st !== 200) { toast('The template could not be saved, so it is still open.', 'err'); return false; }
+    }
+    editing = null;
+    design = e.stash.design; savedAs = e.stash.savedAs; undo.length = 0; undo.push(...e.stash.undo); redo.length = 0; redo.push(...e.stash.redo);
+    sel = new Set(); lastLayer = mainLayer(design).id; pen = null; tool = 'select'; Object.assign(view, e.stash.view);
+    syncView();
+    await loadTemplates(true);
+    const n = design.objs.filter((o) => o.tpl === e.name).length;
+    if (was) toast(`Template "${e.name}" saved.${n ? ` ${n === 1 ? 'Its copy' : `All ${n} copies`} on this sheet ${n === 1 ? 'follows' : 'follow'}.` : ''}`, 'ok');
+    changed();
+    return true;
+  }
+  /** The Template button: the picked copy's template, or a list to choose from. */
+  async function chooseTemplate(anchor: HTMLElement) {
+    const one = selected().length === 1 && isTpl(selected()[0]) ? selected()[0] : null;
+    if (one) { editTemplate(one.tpl!); return; }
+    let names: string[] = [];
+    try { const r = await fetch('/studio-api/burntemplates', { cache: 'no-store' }); names = ((await r.json()).burntemplates || []).map((x: { name: string }) => x.name); } catch { /* none */ }
+    if (!names.length) { toast('No templates yet. Draw one in Design, then File > Save as… and pick Templates.', 'err'); return; }
+    const used = new Set(templatesIn(design));
+    names.sort((a, b) => Number(used.has(b)) - Number(used.has(a)) || a.localeCompare(b));
+    popup(anchor, names.map((n) => [n, used.has(n) ? 'on this sheet' : '', () => { editTemplate(n); }] as [string, string, () => void]));
+  }
+  /** Turn placed copies into ordinary objects, frozen as they are now. */
+  function unlink(list: Obj[]) {
+    edit(() => {
+      for (const o of list) {
+        const t = tpls[o.tpl!];
+        if (!t) continue;
+        const key = `free.${o.tpl}`, gid = newId('g');
+        const objs = instanceObjs(o, t, key).map((c) => ({ ...c, id: newId(), group: gid }));
+        for (const l of t.layers) { const id = `${key}~${l.id}`; if (!l.guide && !design.layers.some((x) => x.id === id)) design.layers.push({ ...l, id, name: `${o.tpl}: ${l.name}` }); }
+        for (const [k, v] of Object.entries(t.assets)) design.assets[`${key}~${k}`] = v;
+        design.objs.splice(design.objs.indexOf(o), 1, ...objs);
+        sel.delete(o.id); for (const c of objs) sel.add(c.id);
+      }
+    });
+  }
+  async function openLibrary(start: Shelf = 'burn') {
+    let shelf: Shelf = start;
     const body = el('div', { class: 'ds-lib-body' });
     const tabs = el('div', { class: 'ds-seg ds-lib-tabs' });
     const note = el('p', { class: 'ds-note' });
@@ -1056,27 +1204,30 @@ export function mount(root: HTMLElement, studio: Studio) {
       let items: { name: string; modified: number; thumb?: string }[] = [];
       try { const r = await fetch(`/studio-api/${shelf}`, { cache: 'no-store' }); items = (await r.json())[shelf] || []; }
       catch { body.replaceChildren(el('p', { class: 'ds-note ds-err' }, 'The library did not answer.')); return; }
-      if (!items.length) { body.replaceChildren(el('p', { class: 'ds-note' }, shelf === 'burn' ? 'No designs saved yet. Use Save… to keep one here.' : 'No templates yet. Save a design as a template to start others from it.')); return; }
+      if (!items.length) { body.replaceChildren(el('p', { class: 'ds-note' }, shelf === 'burn' ? 'No designs saved yet. Use Save… to keep one here.' : 'No templates yet. Draw one, then use Save as… and pick Templates.')); return; }
       const tiles = el('div', { class: 'ds-tiles' });
       for (const it of items) {
         const pic = el('div', { class: 'ds-tile-pic' }, it.thumb ? el('img', { src: it.thumb, alt: '' }) : el('i', { class: 'ds-tile-none' }, 'no picture'));
         const main = el('button', { class: 'ds-tile-main', onclick: async () => {
+          if (shelf === 'burntemplates') { m.remove(); placeTemplate(it.name); return; }
           try {
             const r = await fetch(`/studio-api/${shelf}/${encodeURIComponent(it.name)}.json`, { cache: 'no-store' });
             if (!r.ok) throw new Error('it could not be opened');
             const d = readDesign(await r.json());
-            if (shelf === 'burntemplates') { d.name = `${it.name} copy`; openDesign(d, null); toast(`Started from the template "${it.name}".`, 'ok'); }
-            else { d.name = it.name; openDesign(d, { name: it.name, shelf }); }
+            d.name = it.name; openDesign(d, { name: it.name, shelf });
             m.remove();
           } catch (e) { toast(`${it.name}: ${(e as Error).message}`, 'err'); }
         } }, pic, el('b', {}, it.name), el('span', {}, new Date(it.modified * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })));
         const delBtn = el('button', { class: 'ds-tile-del', title: 'Delete (click twice)', onclick: async () => {
           if (!delBtn.classList.contains('armed')) { delBtn.classList.add('armed'); delBtn.textContent = 'Delete?'; setTimeout(() => { delBtn.classList.remove('armed'); delBtn.textContent = '✕'; }, 3000); return; }
           await fetch(`/studio-api/${shelf}/${encodeURIComponent(it.name)}.json`, { method: 'DELETE' });
+          if (shelf === 'burntemplates') { delete tpls[it.name]; loadTemplates(true); }
           if (savedAs && savedAs.name === it.name && savedAs.shelf === shelf) savedAs = null;
           fill();
         } }, '✕');
-        tiles.append(el('div', { class: 'ds-tile' }, main, delBtn));
+        if (shelf === 'burntemplates') main.title = 'Place a copy on the sheet';
+        const extra = shelf === 'burntemplates' ? [el('button', { class: 'ds-tile-edit', title: 'Open the template to change it', onclick: () => { m.remove(); editTemplate(it.name); } }, 'Edit')] : [];
+        tiles.append(el('div', { class: 'ds-tile' }, main, ...extra, delBtn));
       }
       body.replaceChildren(tiles);
     };
@@ -1086,7 +1237,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     design.name = name; design.bed = bed();
     await loadPictures(design, design.objs);
     const used = new Set(design.objs.map((o) => o.asset).filter(Boolean) as string[]);
-    const body = JSON.stringify({ ...design, assets: Object.fromEntries(Object.entries(design.assets).filter(([k]) => used.has(k))), thumb: thumbnail(design) });
+    const body = JSON.stringify({ ...design, assets: Object.fromEntries(Object.entries(design.assets).filter(([k]) => used.has(k))), thumb: thumbnail(flat()) });
     const r = await fetch(`/studio-api/${shelf}/${encodeURIComponent(name)}.json${replace ? '?replace=1' : ''}`, { method: 'PUT', body, headers: { 'Content-Type': 'application/json' } });
     return r.status;
   }
@@ -1104,15 +1255,17 @@ export function mount(root: HTMLElement, studio: Studio) {
     const go = async (replace: boolean) => {
       const n = name.value.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim();
       if (!n) { note.textContent = 'Give it a name.'; return; }
+      if (shelf === 'burntemplates' && design.objs.some(isTpl)) { note.textContent = 'A template can not hold placed templates. Unlink those copies first (Properties), then save.'; return; }
       const st = await put(n, shelf, replace).catch(() => 0);
       if (st === 409) {
         note.replaceChildren(`There is already one called "${n}" on that shelf. `, el('button', { class: 'btn sm', onclick: () => go(true) }, 'Replace it'));
         return;
       }
       if (st !== 200) { note.textContent = 'It could not be saved.'; return; }
+      if (shelf === 'burntemplates') delete tpls[n];
       savedAs = { name: n, shelf }; toast(`Saved "${n}" in ${SHELVES.find((s) => s.id === shelf)!.name}.`, 'ok'); m.remove(); changed();
     };
-    const m = modal('', el('h3', {}, 'Save'), el('label', { class: 'ds-field ds-text' }, el('span', {}, 'Name'), name), where, note,
+    const m = modal('', el('h3', {}, 'Save as a design or a template'), el('label', { class: 'ds-field ds-text' }, el('span', {}, 'Name'), name), where, note,
       el('div', { class: 'ds-dialog-foot' }, el('button', { class: 'btn', onclick: () => m.remove() }, 'Cancel'), el('button', { class: 'btn primary', onclick: () => go(false) }, 'Save')));
     paint(); name.focus(); name.select();
     name.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') go(false); });
@@ -1130,7 +1283,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   const pickFile = () => ($('#bn-file') as HTMLInputElement).click();
   const exportGcode = () => working('#bn-mfile', async () => { const j = await makeJob(); download(`${design.name}.gcode`, j.gcode, 'text/plain'); toast(`Saved ${design.name}.gcode: ${j.lines} moves, about ${clock(j.seconds)}.`, 'ok'); });
   $('#bn-mfile').onclick = () => popup($('#bn-mfile'), [
-    ['New', '', newDoc], ['Open from the library…', '', openLibrary], ['Import a picture or drawing…', 'JPG PNG SVG DXF', pickFile], null,
+    ['New', '', newDoc], ['Open from the library…', '', () => openLibrary()], ['Place a template…', '', () => openLibrary('burntemplates')], ['Import a picture or drawing…', 'JPG PNG SVG DXF', pickFile], null,
     ['Save', '⌘S', () => save(false)], ['Save as…', '', () => save(true)], null, ['Export G-code', '', exportGcode]]);
   $('#bn-mobj').onclick = () => {
     const s = selected(), none = !s.length;
@@ -1154,8 +1307,14 @@ export function mount(root: HTMLElement, studio: Studio) {
   $('#bn-zin').onclick = () => zoomAt([view.x + view.w / 2, view.y + view.h / 2], 1 / 1.4);
   $('#bn-zout').onclick = () => zoomAt([view.x + view.w / 2, view.y + view.h / 2], 1.4);
   $('#bn-zpct').onclick = () => { const w = svg.clientWidth / (96 / IN); zoomAt([view.x + view.w / 2, view.y + view.h / 2], w / view.w); };
-  root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.onclick = () => eng.setView(b.dataset.v as 'design' | 'monitor'));
+  root.querySelectorAll<HTMLElement>('[data-v]').forEach((b) => b.onclick = async () => {
+    const v = b.dataset.v as 'design' | 'template' | 'monitor';
+    if (v === 'template') { if (editing) eng.setView('design'); else await chooseTemplate(b); syncView(); return; }
+    if (v === 'design' && !(await leaveTemplate())) return;
+    eng.setView(v); syncView();
+  });
   syncView();
+  loadTemplates();
   root.querySelectorAll<HTMLElement>('[data-u]').forEach((b) => b.onclick = () => { units = b.dataset.u as 'mm' | 'in'; try { localStorage.setItem('studio.burn.units', units); } catch { /* ignore */ } draw(); renderPanel(); });
   root.querySelectorAll<HTMLElement>('#bn-tool [data-tool]').forEach((b) => b.onclick = () => setTool(b.dataset.tool as Tool));
   root.querySelectorAll<HTMLElement>('#bn-tabs button').forEach((b) => b.onclick = () => { tab = b.dataset.tab as typeof tab; if (tab === 'machine') eng.loadMachine(); renderPanel(); });
