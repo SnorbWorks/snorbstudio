@@ -252,7 +252,12 @@ run on Windows or a real laser.**
   them, so the bridge does too (`dtr` in machine.json).
 - **Office host** (`deploy/office_host.py`): keeps the list of engravers
   (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
-  marked as forwarded so it never counts as local. The Pi has none of this:
+  marked as forwarded so it never counts as local. A bridge lists itself:
+  it posts `/burn-api/announce` every minute, the host calls back at the
+  address the request came from and lists it only if a bridge answers there
+  (the entry follows a changed address). The page re-reads the list every few
+  seconds and watches the engravers that are not picked too, so all of them
+  can be seen, paused and stopped from one place. The Pi has none of this:
   there the page just shows "No engraver".
 - **Page** (`design/src/burn/`: `model.ts` pure and tested, `raster.ts` canvas
   scanning, `machine.ts` picker / controls / Machine tab, `ui.ts` the rest;

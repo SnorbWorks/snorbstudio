@@ -700,6 +700,31 @@ namespace SnorbBurn {
     }
 
     /// <summary>Everything that is not this engraver's own API comes from SnorbStudio.</summary>
+    // Tell SnorbStudio this engraver is up, so it shows in SnorbBurn everywhere without being added by
+    // hand. Said again every minute: it comes back by itself after SnorbStudio or the network was away.
+    static string announced = "";
+    static void Announce() {
+      Thread.Sleep(1500);      // let the bridge start answering first: SnorbStudio calls back to check
+      while (true) {
+        if (studio.Length > 0) {
+          string now;
+          try {
+            HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(studio + "/burn-api/announce?port=" + httpPort);
+            rq.Method = "POST"; rq.Timeout = 8000; rq.ContentLength = 0; rq.Proxy = null;
+            using (WebResponse rs = rq.GetResponse()) { }
+            now = "Listed in SnorbBurn on every computer.";
+          } catch (WebException e) {
+            HttpWebResponse hr = e.Response as HttpWebResponse;
+            now = hr != null && (int)hr.StatusCode == 400
+              ? "SnorbStudio can not reach this computer (Windows Firewall is probably blocking port " + httpPort + "). SnorbBurn works here, but other computers will not see this engraver."
+              : "SnorbStudio is not answering at " + studio + " yet.";
+            if (hr != null) hr.Close();
+          } catch (Exception) { now = "SnorbStudio is not answering at " + studio + " yet."; }
+          if (now != announced) { announced = now; Log(now); }
+        }
+        Thread.Sleep(60000);
+      }
+    }
     static void Relay(NetworkStream s, string method, string target, string type, byte[] body) {
       if (studio.Length == 0) {
         string page = "<!doctype html><meta charset=utf-8><title>SnorbBurn bridge</title><body style=\"font:16px system-ui;background:#170e1a;color:#f4e9f5;padding:40px\">" +
@@ -837,6 +862,7 @@ namespace SnorbBurn {
       LoadCfg();
       if (!File.Exists(CfgFile())) SaveCfg();
       Thread pump = new Thread(Pump); pump.IsBackground = true; pump.Start();
+      Thread ann = new Thread(Announce); ann.IsBackground = true; ann.Start();
       TcpListener listener = new TcpListener(IPAddress.Any, port);
       listener.Start();
       Console.WriteLine("SnorbBurn bridge " + VERSION + " is running for \"" + C("name") + "\". Leave this window open.");

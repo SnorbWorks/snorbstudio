@@ -18,8 +18,11 @@ Setting up an engraver computer
 5. On this computer open   http://localhost:8766/#burn
    Go to the Machine tab: pick the COM port, press Connect, then set the bed
    size and the zero corner (or press "Use what the engraver reports").
-6. The bridge window shows a line "Add this engraver in SnorbBurn as: ...".
-   On any computer, in SnorbBurn's Machine tab, type that into Add engraver.
+6. The engraver now shows up in SnorbBurn on every computer by itself, within
+   a few seconds: the bridge tells SnorbStudio it is running. (If the bridge
+   window says SnorbStudio can not reach this computer, Windows Firewall is
+   blocking it: SnorbBurn still works on this computer. It can also be added
+   by hand: Machine tab, Add engraver, with the address the window shows.)
 7. To have it start by itself with Windows: double-click autostart_on.cmd.
 
 Trying it with no engraver: pick the COM port "SIM". That is a pretend

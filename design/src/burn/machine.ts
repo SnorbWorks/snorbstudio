@@ -78,16 +78,22 @@ export class Engravers {
     await this.refreshList();
     this.timer = window.setInterval(() => this.tick(), 400);
     window.setInterval(() => this.watchOthers(), 2000);
+    // an engraver whose bridge has just been started lists itself with SnorbStudio: show it without a reload
+    window.setInterval(() => { if (this.visible()) this.refreshList(true); }, 5000);
     this.watchOthers();
     this.tick();
   }
-  async refreshList() {
+  /** Read the list of engravers. `quiet`: the regular look for ones that have come or gone; says nothing unless something changed. */
+  async refreshList(quiet = false) {
     const r = await this.ask('machines', 'GET', undefined, '/burn-api/');
+    if (quiet && !r.ok) return;
     const list: Entry[] = Array.isArray(r.machines) ? (r.machines as Entry[]).map((m) => ({ ...m })) : [];
     if (this.here) {
       const mine = list.find((m) => m.id === this.here!.id);
       if (mine) { mine.here = true; mine.online = true; mine.name = this.here.name; mine.color = this.here.color; } else list.unshift(this.here);
     }
+    const key = (l: Entry[]) => l.map((m) => `${m.id}|${m.name}|${m.color}|${m.address}`).join(';');
+    if (quiet && key(list) === key(this.list)) return;
     this.list = list;
     let want: string | null = null;
     try { want = localStorage.getItem(PICKED); } catch { /* ignore */ }

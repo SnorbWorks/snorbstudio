@@ -140,6 +140,32 @@ class Office(ss.Handler):
                 ms.append({"id": str(h["id"]), "name": str(h.get("name", address)), "color": str(h.get("color", "")), "address": address})
                 write_machines(ms)
             return self.send_json({"ok": True, "message": "Added %s." % h.get("name", address), "id": h["id"]})
+        if parts == ["announce"] and method == "POST":
+            # A bridge saying "I am running" (it knows this address from its studio.txt). It is called back
+            # at the address the request came from, and listed only if a bridge really answers there:
+            # so nothing can be put on the list that is not a bridge on that very computer. If its
+            # address has changed since last time, the entry follows it.
+            m = re.search(r"(?:^|&)port=(\d{2,5})(?:&|$)", query)
+            address = "%s:%s" % (self.client_address[0], m.group(1) if m else "8766")
+            try:
+                code, _, raw = bridge(address, "here", timeout=4)
+                h = json.loads(raw)
+                if code != 200 or not h.get("here") or not h.get("id"):
+                    raise ValueError("not a bridge")
+            except (OSError, ValueError):
+                return self.send_json({"ok": False, "message": "SnorbStudio could not reach this bridge at %s (is a firewall in the way?)." % address}, 400)
+            with machines_lock:
+                ms = read_machines()
+                mine = next((x for x in ms if x["id"] == str(h["id"])), None)
+                if mine is None:
+                    ms = [x for x in ms if x["address"] != address]
+                    ms.append({"id": str(h["id"]), "name": str(h.get("name", address)), "color": str(h.get("color", "")), "address": address})
+                    write_machines(ms)
+                elif mine["address"] != address:
+                    ms = [x for x in ms if x["address"] != address or x is mine]
+                    mine["address"] = address
+                    write_machines(ms)
+            return self.send_json({"ok": True, "message": "Listed in SnorbBurn as %s." % h.get("name", address)})
         if len(parts) == 2 and parts[0] == "machines" and method == "DELETE":
             with machines_lock:
                 write_machines([m for m in read_machines() if m["id"] != parts[1]])
