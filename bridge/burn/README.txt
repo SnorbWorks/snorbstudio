@@ -30,7 +30,7 @@ engraver inside the bridge; nothing real moves.
 
 What can be done from where
 ---------------------------
-From any computer: watch, Pause, Stop, and send a job.
+From any computer: watch, Pause, Stop, and Prepare (load) a job.
 Only on the engraver's own computer (the page opened at localhost): Start,
 Resume after a pause, moving the head, homing, setting zero, firing the laser,
 and changing Machine settings. The bridge checks this itself.

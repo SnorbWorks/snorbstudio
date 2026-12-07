@@ -301,6 +301,7 @@ namespace SnorbBurn {
     static List<string> job = new List<string>();
     static double[] jobBox = { 0, 0, 0, 0 };
     static double jobMaxS, jobEst;
+    static string jobTag = "";      // the page's mark for the design a job was made from: it can tell whether the loaded job is still what is on its sheet
     static int jobNext, jobDone;
     static bool running, paused;
     static DateTime started = DateTime.MinValue, ended = DateTime.MinValue;
@@ -545,7 +546,7 @@ namespace SnorbBurn {
       lock (S) {
         if (running) return Err("A burn is running. Stop it before loading another job.");
         if (save) { try { File.WriteAllText(Path.Combine(jobsDir, name + ".gcode"), text); } catch (Exception e) { return Err("Could not save the job: " + e.Message); } }
-        jobName = name; job = lines; jobBox = box; jobMaxS = maxS; jobEst = Num(est); jobNext = jobDone = 0; jobResult = ""; started = ended = DateTime.MinValue;
+        jobName = name; job = lines; jobBox = box; jobMaxS = maxS; jobEst = Num(est); jobTag = ""; jobNext = jobDone = 0; jobResult = ""; started = ended = DateTime.MinValue;
       }
       Log("job loaded: " + name + " (" + lines.Count + " lines)");
       return Msg("\"" + name + "\" is loaded on the engraver. Start it at the machine.");
@@ -714,7 +715,7 @@ namespace SnorbBurn {
         b.Append(",\"travel\":[" + N(Num(Setting(130))) + "," + N(Num(Setting(131))) + "],\"grblMaxS\":" + N(Num(Setting(30))) + ",\"grblMaxFeed\":" + N(Math.Min(Num(Setting(110)), Num(Setting(111)))) + ",\"grblHoming\":" + (Setting(22) == "1" ? "true" : "false"));
         double el = started == DateTime.MinValue ? 0 : ((running ? DateTime.UtcNow : ended) - started).TotalSeconds;
         b.Append(",\"job\":{\"name\":" + J(jobName) + ",\"lines\":" + job.Count + ",\"done\":" + jobDone + ",\"running\":" + (running ? "true" : "false") + ",\"paused\":" + (paused ? "true" : "false"));
-        b.Append(",\"elapsed\":" + N(el) + ",\"est\":" + N(jobEst) + ",\"result\":" + J(jobResult) + ",\"box\":[" + N(jobBox[0]) + "," + N(jobBox[1]) + "," + N(jobBox[2]) + "," + N(jobBox[3]) + "],\"maxS\":" + N(jobMaxS) + "}");
+        b.Append(",\"elapsed\":" + N(el) + ",\"est\":" + N(jobEst) + ",\"result\":" + J(jobResult) + ",\"box\":[" + N(jobBox[0]) + "," + N(jobBox[1]) + "," + N(jobBox[2]) + "," + N(jobBox[3]) + "],\"maxS\":" + N(jobMaxS) + ",\"tag\":" + J(jobTag) + "}");
         return b.Append("}").ToString();
       }
     }
@@ -867,7 +868,11 @@ namespace SnorbBurn {
           // From anywhere: what only stops things, or stores a job.
           if (what == "pause") { SendJson(s, Pause()); return; }
           if (what == "stop") { SendJson(s, Stop()); return; }
-          if (what == "job") { SendJson(s, TakeJob(Query(query, "name"), Encoding.UTF8.GetString(body), Query(query, "est"), true)); return; }
+          if (what == "job") {
+            string took = TakeJob(Query(query, "name"), Encoding.UTF8.GetString(body), Query(query, "est"), true);
+            if (took.IndexOf("\"ok\":true") >= 0) lock (S) { jobTag = Regex.Replace(Query(query, "tag"), "[^A-Za-z0-9]", ""); if (jobTag.Length > 40) jobTag = jobTag.Substring(0, 40); }
+            SendJson(s, took); return;
+          }
           if (what == "open") { SendJson(s, OpenJob(Query(query, "name"))); return; }
           // Only at the machine: anything that moves the head, lights the laser or changes how the machine is set up.
           string[] atMachine = { "start", "resume", "move", "home", "zero", "unlock", "frame", "trace", "fire", "lasermode", "machine", "connect", "disconnect" };

@@ -515,7 +515,9 @@
 .bn-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13.5px; }
 .bn-head .bn-pos { margin-left: auto; font: 12px ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre; }
 .bn-pos { display: inline-flex; align-items: center; gap: 4px; }
-.bn-head b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bn-head { flex-wrap: wrap; row-gap: 4px; }
+.bn-head b { white-space: nowrap; }
+.bn-head .bn-pos { margin-left: auto; }
 .bn-go { width: 46px; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; color: var(--text); font: 12px ui-monospace, Menlo, monospace; text-align: right; }
 .bn-go:focus { border-color: var(--accent); outline: none; }
 .bn-go:disabled { background: none; border-color: transparent; color: var(--muted); }
@@ -538,6 +540,12 @@
 .bn-steps { align-self: stretch; }
 .bn-steps button { flex: 1; padding: 4px 0; font-size: 12px; }
 .bn-job { margin-top: 10px; }
+.bn-sum { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin: 6px 0 2px; font-size: 12px; }
+.bn-sum div { display: flex; justify-content: space-between; gap: 6px; }
+.bn-sum span { color: var(--muted); }
+.bn-sum b { font-weight: 500; white-space: nowrap; }
+.bn-b.go.prep { background: var(--card2); border-color: var(--accent); color: var(--accent); }
+.bn-loaded .btn { margin-left: 4px; }
 .bn-jobname { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; }
 .bn-jobname b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
 .bn-jobname span { color: var(--muted); margin-left: auto; white-space: nowrap; }

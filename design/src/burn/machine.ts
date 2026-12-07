@@ -13,7 +13,7 @@ export interface Status {
   ok: boolean; version: string; local: boolean; id: string; name: string; connected: boolean; port: string; sim: boolean; grbl: string;
   state: string; x: number; y: number; feed: number; s: number; laserMode: boolean; firing: boolean; alarm: string; message: string;
   travel: [number, number]; grblMaxS: number; grblMaxFeed: number; grblHoming: boolean;
-  job: { name: string; lines: number; done: number; running: boolean; paused: boolean; elapsed: number; est: number; result: string; box: number[]; maxS: number };
+  job: { name: string; lines: number; done: number; running: boolean; paused: boolean; elapsed: number; est: number; result: string; box: number[]; maxS: number; tag?: string };
 }
 type Reply = { ok: boolean; message?: string; [k: string]: unknown };
 
@@ -51,6 +51,11 @@ export class Engravers {
   private pickerKey = '';
   outline?: (each: boolean) => P2[][];        // the art's outlines in this engraver's own mm (the page supplies it)
   traceEach = false;
+  // Prepare / Start: the page says what is on its sheet (a fingerprint) and how to make a job of it
+  sheet?: () => { fp: string; empty: boolean };
+  prepare?: () => Promise<void>;
+  preparing = false;
+  private sent: { id: string; fp: string; name: string; lines: number } | null = null;
 
   constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list' | 'picker') => void, private visible: () => boolean) {}
 
@@ -173,12 +178,28 @@ export class Engravers {
   /** Where the head is, on the bed as drawn; null when not known. */
   head(): P2 | null { const s = this.status; return s && s.connected ? fromMachine(this.machine, [s.x, s.y]) : null; }
   /** Send a finished job to the picked engraver (works from anywhere; starting it does not). */
-  async sendJob(name: string, gcode: string, seconds: number): Promise<boolean> {
+  async sendJob(name: string, gcode: string, seconds: number, fp = ''): Promise<boolean> {
     if (!this.cur) { this.say('Pick an engraver first (Machine tab).', 'err'); return false; }
-    const r = await this.ask(`job?name=${encodeURIComponent(name)}&est=${Math.round(seconds)}`, 'POST', gcode);
-    this.say(r.message || (r.ok ? 'Sent.' : 'Could not send it.'), r.ok ? 'ok' : 'err');
-    this.tick();
+    const id = this.cur.id;
+    const r = await this.ask(`job?name=${encodeURIComponent(name)}&est=${Math.round(seconds)}&tag=${fp}`, 'POST', gcode);
+    if (!r.ok) this.say(r.message || 'The engraver would not take it.', 'err');
+    await this.tick();
+    // an older bridge does not hand the mark back: remember here what was sent
+    if (r.ok && this.status && this.cur?.id === id) this.sent = { id, fp, name: this.status.job.name, lines: this.status.job.lines };
     return r.ok;
+  }
+  /** Is the job loaded on the engraver the one made from what is on this sheet? */
+  private matches(fp: string): boolean {
+    const j = this.status?.job;
+    if (!j || !j.lines || !fp) return false;
+    if (j.tag) return j.tag === fp;
+    return !!this.sent && this.sent.id === this.cur?.id && this.sent.fp === fp && this.sent.name === j.name && this.sent.lines === j.lines;
+  }
+  private async doPrepare() {
+    if (this.preparing || !this.prepare) return;
+    this.preparing = true; this.changed('status');
+    await new Promise((r) => setTimeout(r, 30));
+    try { await this.prepare(); } finally { this.preparing = false; this.changed('status'); }
   }
 
   // ------------------------------------------------------------------ the picker in the bar
@@ -301,14 +322,36 @@ export class Engravers {
     // the job
     const j = s.job, pct = j.lines ? Math.round(j.done / j.lines * 100) : 0;
     const left = j.running && j.est > 0 ? Math.max(0, j.est - j.elapsed) : 0;
-    const jobLine = !j.name ? 'No job loaded. Use Send to engraver.' : j.running ? `${pct}%${left ? ` · about ${clock(left)} left` : ` · ${clock(j.elapsed)}`}` : j.result ? `${j.result} ${j.elapsed ? clock(j.elapsed) : ''}` : `Ready${j.est ? ` · about ${clock(j.est)}` : ''}`;
+    const jobLine = !j.name ? 'Nothing prepared yet.' : j.running ? `${pct}%${left ? ` · about ${clock(left)} left` : ` · ${clock(j.elapsed)}`}` : j.result ? `${j.result} ${j.elapsed ? clock(j.elapsed) : ''}` : `Ready${j.est ? ` · about ${clock(j.est)}` : ''}`;
     const bar = h('div', { class: 'bn-bar' }, h('i', {})); (bar.firstChild as HTMLElement).style.width = `${j.running || j.result ? pct : 0}%`;
     host.append(h('div', { class: 'bn-job' }, h('div', { class: 'bn-jobname' }, h('b', {}, j.name || 'Job'), h('span', {}, jobLine)), bar));
+    // what was prepared: how long, how big, where on the bed, the strongest the laser goes
+    if (j.lines > 0 && !j.running && !j.paused && j.box && j.box.length === 4) {
+      const bw = j.box[2] - j.box[0], bh = j.box[3] - j.box[1];
+      const row = (k: string, v: string) => h('div', {}, h('span', {}, k), h('b', {}, v));
+      host.append(h('div', { class: 'bn-sum' },
+        row('Time', j.est ? `about ${clock(j.est)}` : 'not known'),
+        row('Size', `${bw.toFixed(1)} × ${bh.toFixed(1)} mm`),
+        row('Corner at', `X ${j.box[0].toFixed(1)}  Y ${j.box[1].toFixed(1)}`),
+        row('Top power', `${Math.round(j.maxS / (m.maxS || 1000) * 100)}%`)));
+    }
+    // One button: Prepare makes the job from the sheet and loads it on the engraver (from anywhere); once what
+    // is loaded is what is on the sheet it turns into Start (only at the engraver). Change the sheet and it is Prepare again.
+    const sh = this.sheet?.() || { fp: '', empty: true };
+    const ready = this.matches(sh.fp), loaded = j.lines > 0;
+    const other = loaded && !ready && !sh.empty && !j.running && !j.paused;     // something else is loaded, and there is art here too
+    const goBtn = j.paused ? btn('Resume', 'Carry on with the burn', local && s.connected, () => this.act('resume'), 'go')
+      : j.running ? btn('Burning…', 'A burn is running', false, () => undefined, 'go')
+      : this.preparing ? btn('Preparing…', 'Working out the job', false, () => undefined, 'go')
+      : ready || (loaded && sh.empty) ? btn('Start', `Start burning "${j.name}"`, local && idle, () => this.act('start'), 'go')
+      : (() => { const b = btn('Prepare', 'Work out the job from what is on the sheet and load it on this engraver. Nothing moves yet; the button then becomes Start', s.connected && idle && !sh.empty, () => this.doPrepare(), 'go prep'); if (sh.empty) b.title = 'Put something on the sheet first'; else if (s.connected && idle) b.title = b.title.replace(`. ${only}.`, ''); return b; })();
     host.append(h('div', { class: 'bn-run' },
-      j.paused ? btn('Resume', 'Carry on with the burn', local && s.connected, () => this.act('resume'), 'go')
-        : btn('Start', 'Start the loaded job', local && idle && j.lines > 0, () => this.act('start'), 'go'),
+      goBtn,
       btn('Pause', 'Pause: the laser goes out and the head waits. Works from anywhere', s.connected && j.running && !j.paused, () => this.act('pause'), 'warn'),
       btn('Stop', 'Stop now: the laser goes out and the job is dropped. Works from anywhere', s.connected, () => this.act('stop'), 'stop')));
+    if (other) host.append(h('p', { class: 'ds-note bn-note bn-loaded' }, `"${j.name}" is loaded on the engraver, and it is not what is on this sheet. `,
+      local ? h('button', { class: 'btn sm ghost', disabled: !idle, title: 'Burn the job that is loaded, as it is', onclick: () => this.act('start') }, 'Start it as it is') : 'Prepare replaces it.'));
+    else if (ready && !j.running && !j.paused && !local) host.append(h('p', { class: 'ds-note bn-note' }, `Prepared and loaded. Start is pressed at ${m.name}.`));
     const notes: string[] = [];
     if (!s.connected) notes.push(local ? 'Not connected to the engraver. Connect in the Machine tab.' : 'The bridge is running but not connected to the engraver.');
     else if (!s.laserMode) notes.push('Laser mode is off on this engraver. Burns will not start until it is turned on (Machine tab).');

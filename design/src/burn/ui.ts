@@ -57,7 +57,6 @@ const html = `
   <div class="bn-right">
     <div class="ds-seg" title="Units shown"><button data-u="mm">mm</button><button data-u="in">in</button></div>
     <div class="printer-pick" id="bn-pick" title="Which engraver SnorbBurn is working with: click another to switch"></div>
-    <button class="btn primary" id="bn-send" title="Work out the job and load it on the picked engraver. Starting it is done at the engraver.">Send to engraver</button>
   </div>
   <input type="file" id="bn-file" accept=".svg,.dxf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.snorbburn,image/*" multiple hidden>
 </div>
@@ -142,6 +141,20 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (what === 'status') { drawLive(); if (tab === 'machine' && !panel.contains(document.activeElement)) renderPanel(); }
   }, visible);
   eng.openTab = () => { tab = 'machine'; renderPanel(); };
+  // Prepare: the engraver's button asks for these. The fingerprint changes whenever the sheet (or the bed it is for) does.
+  let fpOf = '', fpIs = '';
+  const fingerprint = () => {
+    const m = eng.bed, src = snapshot().replace(/^\{"name":"(?:[^"\\]|\\.)*",/, '{') + `|${m.width}x${m.height}${m.origin}|${m.maxS}|${m.maxFeed}`;
+    if (src !== fpOf) { fpOf = src; let a = 2166136261, b = 5381; for (let i = 0; i < src.length; i++) { const c = src.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; } fpIs = (a >>> 0).toString(36) + (b >>> 0).toString(36) + src.length.toString(36); }
+    return fpIs;
+  };
+  eng.sheet = () => ({ fp: fingerprint(), empty: !design.objs.some((o) => layerOf(design, o).on) });
+  eng.prepare = async () => {
+    try {
+      const fp = fingerprint(), j = await makeJob();
+      if (await eng.sendJob(design.name, j.gcode, j.seconds, fp)) toast(`"${design.name}" is prepared on ${eng.bed.name}: about ${clock(j.seconds)}.${eng.local ? '' : ` Start it at ${eng.bed.name}.`}`, 'ok');
+    } catch (e) { toast((e as Error).message, 'err'); }
+  };
   // Trace outline: what is selected, or everything that will burn. One box round the lot, or each object's own
   // edge (plain shapes are followed exactly; text, pictures and drawings by their box).
   eng.outline = (each) => {
@@ -1118,11 +1131,6 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   $('#bn-pic').onclick = pickFile;
   $('#bn-file').addEventListener('change', () => { const i = $('#bn-file') as HTMLInputElement; if (i.files?.length) importFiles(i.files); i.value = ''; });
-  $('#bn-send').onclick = () => working('#bn-send', async () => {
-    if (!eng.cur) { tab = 'machine'; renderPanel(); throw new Error('There is no engraver to send it to yet. Add one in the Machine tab.'); }
-    const j = await makeJob();
-    await eng.sendJob(design.name, j.gcode, j.seconds);
-  });
   $('#bn-est').onclick = () => working('#bn-est', async () => { const j = await makeJob(); toast(`About ${clock(j.seconds)} on ${eng.bed.name}: ${j.lines} moves, ${num(Math.round(j.burnMm))} mm of burning.`, 'ok'); });
   $('#bn-fit').onclick = fit;
   $('#bn-zin').onclick = () => zoomAt([view.x + view.w / 2, view.y + view.h / 2], 1 / 1.4);

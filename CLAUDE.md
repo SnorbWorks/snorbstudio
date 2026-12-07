@@ -256,6 +256,12 @@ run on Windows or a real laser.**
   test-fire power, never above 5%, in M4; the bridge checks it like a job
   (`/burn-api/trace`, machine-only). Frame is the same idea, laser off, for
   the loaded job.
+- **Prepare / Start is one button** (owner's choice; there is no Send button).
+  Prepare makes the job from the sheet and loads it (from anywhere); the page
+  sends a fingerprint of the sheet as the job's `tag`, and while the loaded
+  job's tag matches the sheet the button reads Start (machine-only). Change
+  the sheet and it is Prepare again. A summary (time, size, corner, top
+  power) shows above the buttons.
 - **Office host** (`deploy/office_host.py`): keeps the list of engravers
   (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
   marked as forwarded so it never counts as local. A bridge lists itself:
