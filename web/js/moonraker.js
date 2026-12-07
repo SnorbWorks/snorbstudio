@@ -32,7 +32,8 @@ export class Moonraker extends EventTarget {
     const p = chosenPrinter();
     this.printerId = p.id;
     this.base = p.prefix || '';     // '' or '/p2'
-    this.connect();
+    // the office copy (deploy/office_host.py) has no printer behind it: don't keep knocking
+    if (document.documentElement.dataset.host !== 'office') this.connect();
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }

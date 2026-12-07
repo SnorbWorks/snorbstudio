@@ -352,3 +352,15 @@ details.adv summary { cursor: pointer; font-weight: 600; }
 .sz-in b { color: var(--pink, #f7b6c8); }
 .sz-result p { margin: 6px 0; }
 .sz-row { display: grid; grid-template-columns: 110px 1fr auto; gap: 8px; align-items: center; margin: 4px 0; }
+/* the office copy (deploy/office_host.py): no printer, so no SnorbPrint, temperatures or STOP */
+html[data-host="office"] #tabs [data-app="print"],
+html[data-host="office"] #subtabs-print,
+html[data-host="office"] .status-strip,
+html[data-host="office"] #klippy-banner { display: none !important; }
+html[data-host="office"] .gear { margin-left: auto; }
+/* Settings: the gear at the end of the bar, and its list of apps */
+.gear { background: none; border: 0; color: var(--muted); font-size: 22px; line-height: 1; padding: 6px 4px; margin-left: 12px; cursor: pointer; }
+.gear:hover { color: var(--text); }
+.set-app { display: flex; align-items: flex-start; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--line); cursor: pointer; }
+.set-app input { margin-top: 3px; }
+.set-app span b { display: block; }

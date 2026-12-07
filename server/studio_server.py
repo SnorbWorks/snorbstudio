@@ -33,6 +33,7 @@ Listens on 127.0.0.1:8091; nginx exposes it as /studio-api/.
                                           (and save) the size corrections
   DELETE /studio-api/calibration/size/<material>
   POST   /studio-api/calibration/size_test {"material"}: slice the test plate
+  GET/PUT /studio-api/settings            {"apps": {id: shown?}}: the gear's choice of apps
 """
 import base64
 import json
@@ -84,6 +85,28 @@ DESIGNS = os.path.join(HOME, "printer_data", "design")
 CAMJOBS = os.path.join(HOME, "printer_data", "cam")
 FOOTPRINTS = os.path.join(HOME, "printer_data", "design-footprints")
 COMPONENTS = os.path.join(HOME, "printer_data", "design-components")
+# Settings (the gear in the top bar): which apps this copy of SnorbStudio shows
+SETTINGS = os.path.join(HOME, "printer_data", "studio-settings.json")
+
+
+def clean_apps(apps):
+    """{app id: shown?}; the page knows the apps, this only keeps the choice."""
+    if not isinstance(apps, dict):
+        return {}
+    return {k: v for k, v in list(apps.items())[:40]
+            if isinstance(k, str) and re.fullmatch(r"[a-z]{1,20}", k) and isinstance(v, bool)}
+
+
+def read_settings():
+    apps = {}
+    try:
+        with open(SETTINGS) as f:
+            apps = clean_apps(json.load(f).get("apps"))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"apps": apps}
+
+
 # JSON stores: SnorbCAD parts, SnorbCAD footprints the owner saved, SnorbCAM jobs
 SIZE_CAL = sizecal.Store(os.path.join(HOME, "printer_data", "size_calibration.json"))
 STORES = {"designs": DESIGNS, "footprints": FOOTPRINTS, "components": COMPONENTS, "cam": CAMJOBS}
@@ -591,6 +614,8 @@ class Handler(BaseHTTPRequestHandler):
                     "saved": SIZE_CAL.all(),
                     "measures": [{"key": k, "label": v[0], "size": v[1]}
                                  for k, v in sizecal.MEASURES.items()]})
+            if parts == ["settings"]:
+                return self.send_json(read_settings())
             if parts == ["models"]:
                 os.makedirs(MODELS, exist_ok=True)
                 out = []
@@ -662,6 +687,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         parts = self.route()
         try:
+            if parts == ["settings"]:
+                try:
+                    apps = clean_apps(json.loads(self.body() or b"{}").get("apps"))
+                except (ValueError, AttributeError):
+                    return self.error("bad settings")
+                os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+                with open(SETTINGS + ".part", "w") as f:
+                    json.dump({"apps": apps}, f)
+                os.replace(SETTINGS + ".part", SETTINGS)
+                return self.send_json(read_settings())
             if len(parts) == 2 and parts[0] == "models":
                 os.makedirs(MODELS, exist_ok=True)
                 name = safe_name(parts[1], MODEL_EXT)

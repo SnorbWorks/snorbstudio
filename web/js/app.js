@@ -8,6 +8,7 @@ import { initPrint, bestThumb, dirOf } from './print.js';
 import { initControl } from './control.js';
 import { initFiles } from './files.js';
 import { initMaint, restartFirmware, restartService } from './maint.js';
+import { initSettings } from './settings.js';
 
 const pageListeners = [];
 // Which app each page belongs to (the tabs in the bar); an app's own pages sit in a row under it.
@@ -250,10 +251,17 @@ function init() {
 
   let start = location.hash.slice(1);
   try { start ||= localStorage.getItem('studio.page'); } catch (e) { /* ignore */ }
-  app.show(['design', 'cam', 'cut', 'prepare', 'print', 'control', 'files', 'maint'].includes(start) ? start : 'prepare');
+  // the office copy has no printer: SnorbPrint is left out (app.css hides it) and it opens on SnorbCAD
+  const office = document.documentElement.dataset.host === 'office';
+  const pages = office ? ['design', 'cam', 'cut'] : ['design', 'cam', 'cut', 'prepare', 'print', 'control', 'files', 'maint'];
+  // the gear: apps switched off on this copy are left out of the bar
+  const shown = initSettings(app, office, APP_OF, lastPageOf);
+  const ok = (p) => pages.includes(p) && shown(APP_OF[p]);
+  const first = ['print', 'design', 'cam', 'cut'].find(shown);
+  app.show(ok(start) ? start : ok('prepare') ? 'prepare' : lastPageOf(first));
   window.addEventListener('hashchange', () => {
     const p = location.hash.slice(1);
-    if (p && p !== app.page) app.show(p);
+    if (p && p !== app.page && ok(p)) app.show(p);
   });
 }
 

@@ -35,7 +35,7 @@ on purpose.
 | `web/design/` | **Built** SnorbCAD/SnorbCAM bundles + wasm, **committed** (the Pi never builds) |
 | `design/` | SnorbCAD/SnorbCAM TypeScript source, tests (`design/test/`), `build.mjs` |
 | `server/` | `studio_server.py` (slicing + file API at `/studio-api/`), `updater.py` |
-| `deploy/` | `install.sh`, `push.sh`, nginx + systemd files, `studio_macros.cfg` (PRINT_START etc.) |
+| `deploy/` | `install.sh`, `push.sh`, nginx + systemd files, `studio_macros.cfg` (PRINT_START etc.), `office_host.py` (the office copy) |
 | `profiles/` | PrusaSlicer profiles / filament presets |
 | `klipper_extras/` | `z_guard.py` (Z safety switch extra) |
 
@@ -67,6 +67,26 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   Klipper won't start. Never copy files into the Pi's checkout by hand: a
   dirty checkout blocks updates.
 - So **every push to master goes live on the printer**: test first.
+
+## Office copy and Settings
+
+- **Office copy** (`deploy/office_host.py`): serves SnorbStudio from an ordinary
+  computer with no printer (the owner runs one on an office Mac, as a login
+  service; plan: a shared server later, and a SnorbBurn app for laser
+  engravers). One Python program hands out `web/` and the saved-work part of
+  `/studio-api/` (the Pi's own handler, pointed at `~/SnorbStudio-office`); no
+  slicing, no updater, nothing for `/cut-api/` or the printer. It serves the
+  working copy as it is on disk, so edits show at once. It adds
+  `data-host="office"` to `<html>`: the page then hides SnorbPrint, the
+  temperatures and STOP, and doesn't open the printer connection. **The Pi
+  never runs this file and must behave the same with or without it.**
+- **Settings** (the gear at the end of the bar, `web/js/settings.js`): which
+  apps show on this copy. Kept by whichever computer serves it
+  (`GET/PUT /studio-api/settings`, `~/printer_data/studio-settings.json` on the
+  Pi), so each copy has its own choice and every browser on it sees the same.
+  The server only stores `{app id: shown?}`; the list of apps is in the page.
+  A new app gets a row in `APPS` there. The printer's STOP and status stay in
+  the bar on the Pi even with SnorbPrint switched off.
 
 ## Owner preferences
 
