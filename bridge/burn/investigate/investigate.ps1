@@ -14,7 +14,7 @@ function Try-Do([string]$what, [scriptblock]$b) { try { & $b } catch { Say ("  (
 # things that are nobody else's business are left out of the copied LightBurn settings
 $secret = '(?i)licen|serial.?key|email|e-mail|password|passwd|token|user.?name|\bkey\s*='
 
-Say "SnorbBurn investigator 1"
+Say "SnorbBurn investigator 2"
 Say ("Computer: " + $pc + "     " + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
 
 # ---------------------------------------------------------------- Windows and its tools
@@ -59,7 +59,7 @@ $lbBed = New-Object System.Collections.Generic.List[string]
 $found = @()
 Try-Do 'LightBurn' {
   $p = Get-Process -Name 'LightBurn*' -ErrorAction SilentlyContinue
-  if ($p) { $lbRunning = $true; Say '  LightBurn is RUNNING now (it holds the COM port, so the engraver cannot be asked: see section 6).' } else { Say '  LightBurn is not running.' }
+  if ($p) { $script:lbRunning = $true; Say '  LightBurn is RUNNING now (it holds the COM port, so the engraver cannot be asked: see section 6).' } else { Say '  LightBurn is not running.' }
   foreach ($e in @("$env:ProgramFiles\LightBurn\LightBurn.exe", "${env:ProgramFiles(x86)}\LightBurn\LightBurn.exe")) {
     if (Test-Path $e) { Say ("  Installed: " + $e + "  version " + (Get-Item $e).VersionInfo.ProductVersion) }
   }
@@ -76,7 +76,7 @@ if (Test-Path $lbDir) {
       $n = 0
       foreach ($line in (Get-Content $prefs)) {
         if ($line -match $secret) { Say '    [a line left out]'; continue }
-        if ($line -match '(?i)width|height|origin|bed|home|baud|\bport\b|device.?name|displayname' -and $line.Length -lt 400) { $lbBed.Add($line.Trim()) }
+        if ($line -match '(?i)"(Width|Height|MirrorX|MirrorY|CutOrigin|HomeOnStartup|BaudRate|CommPort|DisplayName|S_Scale|EnableDTR|EnableGrblJCommand|LaserFire_Power|StartGCode|EndGCode|UserOriginX|UserOriginY|TransferMode)"' -and $line.Length -lt 400) { $lbBed.Add($line.Trim()) }
         if ($line.Length -gt 3000) { $line = $line.Substring(0, 3000) + ' ...[cut]' }
         Say ("    " + $line); $n++
         if ($n -gt 1500) { Say '    ...[the rest cut]'; break }
@@ -96,14 +96,14 @@ Try-Do 'LightBurn files' {
 # ---------------------------------------------------------------- COM ports
 Head '4. COM PORTS'
 $ports = @()
-Try-Do 'the port list' { $ports = [System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object -Unique; Say ("  Ports Windows lists: " + ($(if ($ports) { $ports -join ', ' } else { 'none' }))) }
+Try-Do 'the port list' { $script:ports = [System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object -Unique; Say ("  Ports Windows lists: " + ($(if ($ports) { $ports -join ', ' } else { 'none' }))) }
 $usbPorts = @()
 Try-Do 'the devices' {
   Get-CimInstance Win32_PnPEntity | Where-Object { $_.Name -match '\(COM\d+\)' } | ForEach-Object {
     Say ("  " + $_.Name)
     Say ("      maker: " + $_.Manufacturer + "   driver: " + $_.Service + "   status: " + $_.Status)
     Say ("      id: " + $_.PNPDeviceID)
-    if ($_.PNPDeviceID -match '^(USB|FTDIBUS)' -and $_.Name -match '\((COM\d+)\)') { $usbPorts += $Matches[1] }
+    if ($_.PNPDeviceID -match '^(USB|FTDIBUS)' -and $_.Name -match '\((COM\d+)\)') { $script:usbPorts += $Matches[1] }
   }
 }
 Try-Do 'USB devices' {
