@@ -203,13 +203,13 @@ if ($found) {
     $g = $f.set
     function V([string]$k) { if ($g.ContainsKey($k)) { return $g[$k] } else { return '?' } }
     Say ("  Engraver on " + $f.port + " at " + $f.baud + " baud.  " + $f.info)
-    Say ("    BED SIZE the engraver reports (its travel):  " + (V '130') + " mm across (X)  x  " + (V '131') + " mm deep (Y)      [$130, $131]")
+    Say ("    BED SIZE the engraver reports (its travel):  " + (V '130') + " mm across (X)  x  " + (V '131') + " mm deep (Y)      [`$130, `$131]")
     if ((V '130') -eq '?') { Say '      (it did not give its settings: it may be in an alarm, or not be GRBL)' }
     elseif (([double](V '130')) -ge 1000 -or ([double](V '131')) -ge 1000 -or ([double](V '130')) -le 50) { Say '      (that looks like a number nobody ever set: trust LightBurn''s size below, or measure the travel)' }
-    Say ("    Homing switches in use: " + $(if ((V '22') -eq '?') { '?' } elseif ([double](V '22') -ne 0) { 'yes' } else { 'no' }) + "   [$22=" + (V '22') + "]     homing direction mask [$23=" + (V '23') + "]   soft limits [$20=" + (V '20') + "]")
-    Say ("    Top power number (S for 100%): " + (V '30') + "   [$30]     lowest [$31=" + (V '31') + "]     laser mode: " + $(if ((V '32') -eq '1') { 'ON' } elseif ((V '32') -eq '?') { '?' } else { 'OFF' }) + "   [$32=" + (V '32') + "]")
-    Say ("    Top speed: X " + (V '110') + ", Y " + (V '111') + " mm/min   [$110, $111]     acceleration: X " + (V '120') + ", Y " + (V '121') + " mm/s2")
-    Say ("    Steps per mm: X " + (V '100') + ", Y " + (V '101') + "     direction mask [$3=" + (V '3') + "]")
+    Say ("    Homing switches in use: " + $(if ((V '22') -eq '?') { '?' } elseif ([double](V '22') -ne 0) { 'yes' } else { 'no' }) + "   [`$22=" + (V '22') + "]     homing direction mask [`$23=" + (V '23') + "]   soft limits [`$20=" + (V '20') + "]")
+    Say ("    Top power number (S for 100%): " + (V '30') + "   [`$30]     lowest [`$31=" + (V '31') + "]     laser mode: " + $(if ((V '32') -eq '1') { 'ON' } elseif ((V '32') -eq '?') { '?' } else { 'OFF' }) + "   [`$32=" + (V '32') + "]")
+    Say ("    Top speed: X " + (V '110') + ", Y " + (V '111') + " mm/min   [`$110, `$111]     acceleration: X " + (V '120') + ", Y " + (V '121') + " mm/s2")
+    Say ("    Steps per mm: X " + (V '100') + ", Y " + (V '101') + "     direction mask [`$3=" + (V '3') + "]")
   }
 } else { Say '  The engraver was not asked or did not answer, so its own bed size is not known yet (see section 6).' }
 Say ''
