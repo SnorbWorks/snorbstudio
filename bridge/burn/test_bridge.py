@@ -145,6 +145,22 @@ c, r = call(REMOTE, 'pause', 'POST'); time.sleep(0.6); check(c == 200 and status
 call(LOCAL, 'stop', 'POST'); time.sleep(2); call(LOCAL, 'unlock', 'POST'); time.sleep(0.5)
 call(LOCAL, 'machine', 'PUT', b'{"port":"SIMx30"}'); call(LOCAL, 'disconnect', 'POST'); call(LOCAL, 'connect', 'POST'); time.sleep(1.5)
 
+# --- trace outline: only at the machine, inside the bed, faint
+box_ = b'20,20 120,20 120,80 20,80'
+c, r = call(REMOTE, 'trace', 'POST', box_); check(c == 403, 'trace outline refused from elsewhere', r)
+c, r = call(LOCAL, 'trace', 'POST', b'20,20 500,20 500,80'); check(c == 400 and 'off this engraver' in r.get('message', ''), 'an outline off the bed is refused', r)
+c, r = call(LOCAL, 'trace', 'POST', box_ + b'\n150,30 180,30 180,60'); check(c == 200, 'trace outline taken', r)
+top_ = 0; seen_ = set(); t_ = time.time()
+while time.time() - t_ < 12:
+    s_ = status(); top_ = max(top_, s_['s']); seen_.add((round(s_['x']), round(s_['y'])))
+    if s_['state'] == 'Idle' and time.time() - t_ > 1.5: break
+    time.sleep(0.03)
+check(0 < top_ <= 50, 'the laser is on but never above 5%% while tracing (S%s of 1000)' % top_)
+check(status()['s'] == 0 and status()['state'] == 'Idle', 'laser off when the trace ends')
+call(LOCAL, 'trace', 'POST', b'20,20 280,20 280,180 20,180'); time.sleep(0.3); c, r = call(REMOTE, 'stop', 'POST'); time.sleep(2.5)
+s_ = status(); check(c == 200 and s_['s'] == 0 and s_['state'] in ('Idle', 'Alarm'), 'Stop from anywhere ends a trace, laser off', s_['state'])
+call(LOCAL, 'unlock', 'POST'); time.sleep(0.5)
+
 # --- an engraver whose zero is on its switches: stay clear of the zero corner
 time.sleep(2); print('  (state after the stop: %s)' % status()['state']); r_ = call(LOCAL, 'unlock', 'POST'); time.sleep(1); print('  (unlock: %s -> %s)' % (r_, status()['state']))     # stopping mid-move leaves the engraver in an alarm
 call(LOCAL, 'machine', 'PUT', b'{"edgeX":6,"edgeY":6}')

@@ -618,6 +618,42 @@ namespace SnorbBurn {
         Log("STOP"); return Msg(was ? "Stopped. The job will start from the beginning next time." : "Stopped.");
       }
     }
+    // Trace outline: draw round the art with the laser faint, to see where a burn will land.
+    // The page sends the outlines (one per line, "x,y x,y ..." in the engraver's own mm); the power is
+    // this engraver's test-fire power (never above 5%), in M4 so the beam is out whenever the head stops.
+    static string Trace(string body) {
+      lock (S) {
+        string r = Ready(true); if (r.Length > 0) return Err(r);
+        double w = Cn("width"), h = Cn("height"), ex = Cn("edgeX"), ey = Cn("edgeY");
+        double f = Math.Min(Cn("jogFeed"), Cn("maxFeed")), pct = Math.Min(5, Cn("firePct"));
+        double sv = Math.Max(1, Math.Round(Cn("maxS") * pct / 100));
+        List<string> go = new List<string>(); int paths = 0, pts = 0;
+        foreach (string raw in body.Split('\n')) {
+          string l = raw.Trim(); if (l.Length == 0) continue;
+          string[] ps = l.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+          if (ps.Length < 2) return Err("An outline needs at least two points.");
+          if (++paths > 300) return Err("That is too many outlines to trace in one go.");
+          string first = "";
+          for (int i = 0; i < ps.Length; i++) {
+            string[] xy = ps[i].Split(','); double x, y;
+            if (xy.Length != 2 || !double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x) || !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y))
+              return Err("The outline could not be read.");
+            if (x < ex - 0.01 || y < ey - 0.01 || x > w + 0.01 || y > h + 0.01)
+              return Err("Part of the outline is off this engraver's bed, or too close to its zero corner (at " + N(x) + ", " + N(y) + ").");
+            if (++pts > 6000) return Err("That outline has too many points to trace.");
+            string p = "X" + N(x) + "Y" + N(y);
+            if (i == 0) { first = p; go.Add("G0" + p); } else go.Add("G1" + p + "F" + N(f) + "S" + N(sv));
+          }
+          go.Add("G1" + first + "F" + N(f) + "S" + N(sv));      // back to where it began
+        }
+        if (paths == 0) return Err("There is nothing to trace.");
+        todo.Enqueue("M5"); todo.Enqueue("G90G21"); todo.Enqueue("M4S0");
+        foreach (string g in go) todo.Enqueue(g);
+        todo.Enqueue("M5");
+        Log("TRACE " + paths + " outline(s) at S" + N(sv));
+        return Msg("Tracing " + (paths == 1 ? "the outline" : paths + " outlines") + " with the laser at " + N(pct) + "%. Stop ends it.");
+      }
+    }
     static string Move(string q) {
       lock (S) {
         string r = Ready(false); if (r.Length > 0 && state != "Jog") return Err(r);
@@ -834,7 +870,7 @@ namespace SnorbBurn {
           if (what == "job") { SendJson(s, TakeJob(Query(query, "name"), Encoding.UTF8.GetString(body), Query(query, "est"), true)); return; }
           if (what == "open") { SendJson(s, OpenJob(Query(query, "name"))); return; }
           // Only at the machine: anything that moves the head, lights the laser or changes how the machine is set up.
-          string[] atMachine = { "start", "resume", "move", "home", "zero", "unlock", "frame", "fire", "lasermode", "machine", "connect", "disconnect" };
+          string[] atMachine = { "start", "resume", "move", "home", "zero", "unlock", "frame", "trace", "fire", "lasermode", "machine", "connect", "disconnect" };
           if (Array.IndexOf(atMachine, what) >= 0) {
             if (!local) {
               Log("REFUSED " + what + " (not from this computer)");
@@ -843,6 +879,7 @@ namespace SnorbBurn {
             if (what == "start") { SendJson(s, Start()); return; }
             if (what == "resume") { SendJson(s, Resume()); return; }
             if (what == "move") { SendJson(s, Move(query)); return; }
+            if (what == "trace") { SendJson(s, Trace(Encoding.UTF8.GetString(body))); return; }
             if (what == "machine") { SendJson(s, SetCfg(Encoding.UTF8.GetString(body))); return; }
             if (what == "connect") { SendJson(s, Connect()); return; }
             if (what == "disconnect") { lock (S) { if (running) { SendJson(s, Err("A burn is running. Stop it first.")); return; } } Drop(""); SendJson(s, Msg("Disconnected.")); return; }

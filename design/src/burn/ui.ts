@@ -142,6 +142,18 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (what === 'status') { drawLive(); if (tab === 'machine' && !panel.contains(document.activeElement)) renderPanel(); }
   }, visible);
   eng.openTab = () => { tab = 'machine'; renderPanel(); };
+  // Trace outline: what is selected, or everything that will burn. One box round the lot, or each object's own
+  // edge (plain shapes are followed exactly; text, pictures and drawings by their box).
+  eng.outline = (each) => {
+    const objs = selected().length ? selected() : design.objs.filter((o) => layerOf(design, o).on);
+    if (!objs.length) return [];
+    const m = eng.bed, to = (p: P2) => toMachine(m, p);
+    if (!each) { const b = boxOf(objs)!; return [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map((p) => to(p as P2))]; }
+    return objs.map((o) => {
+      const lines = o.kind === 'rect' || o.kind === 'ellipse' || o.kind === 'polygon' || o.kind === 'path' ? outlines(o) : [];
+      return (lines.length === 1 && lines[0].closed ? lines[0].pts : corners(o)).map(to);
+    });
+  };
   const bed = () => ({ w: eng.bed.width, h: eng.bed.height });
 
   // ------------------------------------------------------------ units

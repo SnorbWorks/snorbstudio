@@ -49,6 +49,8 @@ export class Engravers {
   private pressing = false;                     // a button in the controls is held down: do not rebuild under the finger
   private watched = new WeakSet<HTMLElement>();
   private pickerKey = '';
+  outline?: (each: boolean) => P2[][];        // the art's outlines in this engraver's own mm (the page supplies it)
+  traceEach = false;
 
   constructor(private say: (msg: string, kind?: string) => void, private changed: (what: 'status' | 'machine' | 'list' | 'picker') => void, private visible: () => boolean) {}
 
@@ -205,6 +207,7 @@ export class Engravers {
       window.addEventListener('pointerup', () => { if (this.pressing) { this.pressing = false; setTimeout(() => this.changed('status'), 60); } });
     }
     if (this.pressing) return;      // rebuilding now would swallow the click (it matters most for Stop)
+    if (document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement)) return;   // typing where to send the head
     this.renderOne(host);
     this.renderOthers(host);
     const key = this.list.map((e) => e.id + this.brief(this.statusOf(e)).text + (e.id === this.cur?.id)).join('|');
@@ -227,6 +230,29 @@ export class Engravers {
     }
     host.append(box);
   }
+  /** Where the head is. On the engraver's own computer these are boxes: type a spot and press Return to send the head there. */
+  private posBox(): HTMLElement {
+    const s = this.status, tip = "Where the head is, counted from the engraver's zero corner (mm)";
+    if (!s || !s.connected) return h('span', { class: 'bn-pos' });
+    if (!this.local) return h('span', { class: 'bn-pos', title: tip }, `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}`);
+    const can = s.state === 'Idle' && !s.job.running;
+    const box = (v: number) => h('input', { class: 'bn-go', value: v.toFixed(1), inputmode: 'decimal', disabled: !can }) as HTMLInputElement;
+    const x = box(s.x), y = box(s.y);
+    const go = () => {
+      const vx = parseFloat(x.value.replace(',', '.')), vy = parseFloat(y.value.replace(',', '.'));
+      if (isFinite(vx) && isFinite(vy) && (Math.abs(vx - s.x) > 0.04 || Math.abs(vy - s.y) > 0.04)) this.act(`move?x=${vx}&y=${vy}`);
+    };
+    for (const i of [x, y]) {
+      i.addEventListener('focus', () => i.select());
+      i.addEventListener('keydown', (ev) => { const k = (ev as KeyboardEvent).key; if (k === 'Enter') { go(); i.blur(); } else if (k === 'Escape') { i.value = (i === x ? s.x : s.y).toFixed(1); i.blur(); } });
+    }
+    return h('span', { class: 'bn-pos', title: `${tip}. Type a spot and press Return to send the head there.` }, 'X', x, 'Y', y);
+  }
+  async trace() {
+    const paths = this.outline?.(this.traceEach) || [];
+    if (!paths.length) { this.say('There is nothing on the sheet to trace.', 'err'); return; }
+    await this.act('trace', paths.map((p) => p.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ')).join('\n'));
+  }
   private renderOne(host: HTMLElement) {
     const s = this.status, m = this.machine, local = this.local;
     host.replaceChildren();
@@ -237,7 +263,7 @@ export class Engravers {
     const state = !s ? 'Not answering' : !s.connected ? 'Not connected' : s.job.paused ? 'Paused' : s.state === 'Run' ? (s.job.running ? 'Burning' : 'Moving') : s.state === 'Hold' ? 'Holding' : s.state === 'Jog' ? 'Moving' : s.state === 'Home' ? 'Homing' : s.state;
     const cls = !s || !s.connected || s.state === 'Alarm' || s.state === 'Not answering' ? 'error' : s.job.paused || s.state === 'Hold' ? 'paused' : s.state === 'Idle' ? 'ready' : 'printing';
     const head = h('div', { class: 'bn-head' }, h('i', { class: 'bn-dot' }), h('b', {}, m.name), s?.sim ? h('span', { class: 'bn-sim', title: 'This is the pretend engraver built into the bridge (port SIM): nothing real moves' }, 'pretend') : null,
-      h('span', { class: `pill ${cls}` }, state), h('span', { class: 'bn-pos', title: "Where the head is, counted from the engraver's zero corner (mm)" }, s && s.connected ? `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}` : ''));
+      h('span', { class: `pill ${cls}` }, state), this.posBox());
     (head.firstChild as HTMLElement).style.background = m.color;
     host.append(head);
     if (!s) { host.append(h('p', { class: 'ds-note ds-warn' }, this.offline || 'Waiting for the engraver…')); return; }
@@ -266,6 +292,11 @@ export class Engravers {
       btn(s.firing ? 'Laser off' : 'Fire', `Light the laser faintly (${fmt(m.firePct)}%) to see where it points; it goes out by itself after 15 seconds`, local && (idle || s.firing), () => this.act(`fire?on=${s.firing ? 0 : 1}`), s.firing ? 'hot' : ''),
       s.state === 'Alarm' ? btn('Unlock', 'Clear the alarm', local, () => this.act('unlock'), 'warn') : null);
     host.append(h('div', { class: 'bn-move' }, pad, side));
+    host.append(h('div', { class: 'bn-trace' },
+      btn('Trace outline', `Draw round the art with the laser faint (${fmt(Math.min(5, m.firePct))}%) to check where the burn will land: what is selected, or everything on the sheet if nothing is`, local && idle && s.laserMode, () => this.trace()),
+      h('div', { class: 'ds-seg', title: 'One box round all of it, or round each object in turn' },
+        h('button', { class: this.traceEach ? '' : 'active', onclick: () => { this.traceEach = false; this.changed('status'); } }, 'Whole art'),
+        h('button', { class: this.traceEach ? 'active' : '', onclick: () => { this.traceEach = true; this.changed('status'); } }, 'Each object'))));
 
     // the job
     const j = s.job, pct = j.lines ? Math.round(j.done / j.lines * 100) : 0;

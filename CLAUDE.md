@@ -250,6 +250,12 @@ run on Windows or a real laser.**
   per-engraver **keep clear** margin (`edgeX`/`edgeY`): jobs and moves stay out
   of it and a job ends there instead of at 0,0. LightBurn leaves DTR off for
   them, so the bridge does too (`dtr` in machine.json).
+- Controls: the X/Y readout is two boxes at the engraver's own computer (type
+  a spot, Return sends the head there). **Trace outline** draws round the art
+  (whole art = one box; each object = its own edge) with the laser at the
+  test-fire power, never above 5%, in M4; the bridge checks it like a job
+  (`/burn-api/trace`, machine-only). Frame is the same idea, laser off, for
+  the loaded job.
 - **Office host** (`deploy/office_host.py`): keeps the list of engravers
   (`burn-machines.json`) and relays `/burn-api/m/<id>/...` to each bridge,
   marked as forwarded so it never counts as local. A bridge lists itself:
