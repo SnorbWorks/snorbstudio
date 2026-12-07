@@ -85,7 +85,9 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   (`GET/PUT /studio-api/settings`, `~/printer_data/studio-settings.json` on the
   Pi), so each copy has its own choice and every browser on it sees the same.
   The server only stores `{app id: shown?}`; the list of apps is in the page.
-  A new app gets a row in `APPS` there. The printer's STOP and status stay in
+  A new app gets a row in `APPS` there. **Owner rule:** a new app that the
+  printer's Pi has no use for (SnorbBurn) starts switched off, and switched on
+  on the office copy: give its row `startsOn: 'office'`. The printer's STOP and status stay in
   the bar on the Pi even with SnorbPrint switched off.
 
 ## Owner preferences

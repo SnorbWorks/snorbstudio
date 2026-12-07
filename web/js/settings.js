@@ -4,6 +4,8 @@
 
 import { $, $$, el, toast, confirmBox } from './ui.js';
 
+// `startsOn: 'office'` = a new app that starts switched off, except on the office copy
+// (owner rule for SnorbBurn and anything else the printer's Pi has no use for).
 export const APPS = [
   { id: 'design', name: 'SnorbCAD', what: 'Design parts' },
   { id: 'cam', name: 'SnorbCAM', what: 'Lay parts on a sheet and make cut files for the ShopBot' },
@@ -13,9 +15,10 @@ export const APPS = [
 
 export function initSettings(app, office, appOf, lastPageOf) {
   const list = APPS.filter((a) => !(office && a.needsPrinter));
-  let off = {};   // app id -> true when it is switched off here
-  try { off = JSON.parse(localStorage.getItem('studio.apps.off') || '{}') || {}; } catch (e) { off = {}; }
-  const shown = (id) => list.some((a) => a.id === id) && !off[id];
+  let choice = {};   // app id -> true/false once someone has chosen here; otherwise the app's own start
+  try { choice = JSON.parse(localStorage.getItem('studio.apps') || '{}') || {}; } catch (e) { choice = {}; }
+  const startsOn = (a) => (a.startsOn === 'office' ? office : true);
+  const shown = (id) => { const a = list.find((x) => x.id === id); return !!a && (typeof choice[id] === 'boolean' ? choice[id] : startsOn(a)); };
 
   function apply() {
     $$('#tabs button').forEach((b) => b.classList.toggle('hidden', !shown(b.dataset.app)));
@@ -26,10 +29,10 @@ export function initSettings(app, office, appOf, lastPageOf) {
     }
   }
   function take(apps) {
-    off = {};
-    for (const a of list) if (apps && apps[a.id] === false) off[a.id] = true;
-    if (!list.some((a) => shown(a.id))) off = {};   // never an empty bar
-    try { localStorage.setItem('studio.apps.off', JSON.stringify(off)); } catch (e) { /* ignore */ }
+    choice = {};
+    for (const a of list) if (apps && typeof apps[a.id] === 'boolean') choice[a.id] = apps[a.id];
+    if (!list.some((a) => shown(a.id))) choice = {};   // never an empty bar
+    try { localStorage.setItem('studio.apps', JSON.stringify(choice)); } catch (e) { /* ignore */ }
     apply();
   }
 
