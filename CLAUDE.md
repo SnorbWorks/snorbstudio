@@ -126,6 +126,13 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
 - Printer 2 is a stock Ender 3 (V4.2.2), no probe yet: Z homes on the switch.
   Its config is mirrored in the ender3-pi repo (`printer2/`).
 - Not per printer yet: size calibration and filament squish defaults are shared.
+- **Slicing never starves a print** (`server/slicelimit.py`, since 2026-12-08, after a
+  62 MB slice stopped printer 1 with "Timer too close"): while any printer prints, the
+  slicer runs on 2 cores at nice 19 / idle I/O, a brake SIGSTOPs it when a printing
+  Klipper's move buffer drops under 0.7 s, and the G-code goes to the SD card in synced
+  1 MB pieces at ~4 MB/s. `install.sh` gives every klipper*.service Nice −10 + top
+  best-effort I/O (drop-in `deploy/klipper-priority.conf`, renices running ones in
+  place) and sets the SD card to the BFQ scheduler so I/O priorities count.
 
 ## Printer facts (Klipper)
 

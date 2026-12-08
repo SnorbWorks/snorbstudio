@@ -50,6 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 import sizecal
+import slicelimit
 import updater
 
 HOME = os.path.expanduser("~")
@@ -509,24 +510,31 @@ def run_slice(job_id, stl_paths, opts, workdir):
         # Each model arrives already placed in bed coordinates; --merge keeps
         # them as separate objects (so one can be skipped mid-print) and
         # --dont-arrange keeps them where the user put them.
-        cmd = ["nice", "-n", "15", SLICER, "--export-gcode",
+        # A print running on any printer: slice gently (see slicelimit.py).
+        busy = slicelimit.printing_ports()
+        if busy:
+            slicelimit.be_gentle()
+        cmd = slicelimit.slicer_command(
+              [SLICER, "--export-gcode",
                "--load", os.path.join(PROFILES, "ender3.ini"),
                "--load", cfg_path, "--merge", "--dont-arrange",
-               "--output", out_path] + stl_paths
-        job.update(state="slicing", progress=2, message="Starting slicer")
+               "--output", out_path] + stl_paths, busy)
+        job.update(state="slicing", progress=2, message="Starting slicer" +
+                   (" (gently: a print is running)" if busy else ""))
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True,
                                 cwd=workdir)
         job["proc"] = proc
         log = []
-        for line in proc.stdout:
-            line = line.strip()
-            log.append(line)
-            m = re.match(r"(\d+) => (.+)", line)
-            if m:
-                job.update(progress=max(job["progress"], int(m.group(1))),
-                           message=m.group(2))
-        proc.wait()
+        with slicelimit.Brake(proc, busy):
+            for line in proc.stdout:
+                line = line.strip()
+                log.append(line)
+                m = re.match(r"(\d+) => (.+)", line)
+                if m:
+                    job.update(progress=max(job["progress"], int(m.group(1))),
+                               message=m.group(2))
+            proc.wait()
         if job.get("cancelled"):
             job.update(state="cancelled", message="Cancelled")
             return
@@ -548,7 +556,9 @@ def run_slice(job_id, stl_paths, opts, workdir):
         os.makedirs(out_dir, exist_ok=True)
         final = unique_path(out_dir, name)
         stats = gcode_stats(out_path)
-        shutil.move(out_path, final)
+        if busy:
+            job.update(message="Saving to the printer (gently)")
+        slicelimit.gentle_copy(out_path, final, slicelimit.printing_ports())
         job.update(state="done", progress=100, message="Done",
                    file=os.path.basename(final), stats=stats)
     except Exception as e:

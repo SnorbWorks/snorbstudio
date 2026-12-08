@@ -113,6 +113,32 @@ apply() {
   fi
   if [ $NGINX = yes ]; then sudo nginx -t && sudo systemctl reload nginx; fi
 
+  # Klipper first: every printer's Klipper gets a higher CPU and disk priority
+  # than slicing (a big slice once stopped a print with "Timer too close").
+  # Running Klippers are re-prioritised in place, nothing restarts.
+  for U in klipper.service $(systemctl list-unit-files 'klipper-*.service' --no-legend 2>/dev/null | awk '{print $1}'); do
+    DROP=/etc/systemd/system/$U.d/priority.conf
+    if changed "$D/klipper-priority.conf" "$DROP"; then
+      sudo mkdir -p "/etc/systemd/system/$U.d"
+      sudo cp "$D/klipper-priority.conf" "$DROP"
+      sudo systemctl daemon-reload
+    fi
+    PID=$(systemctl show -p MainPID --value "$U" 2>/dev/null)
+    if [ -n "$PID" ] && [ "$PID" != 0 ]; then
+      sudo renice -n -10 -p "$PID" >/dev/null 2>&1
+      sudo ionice -c 2 -n 0 -p "$PID" >/dev/null 2>&1
+    fi
+  done
+  # The BFQ disk scheduler makes those disk priorities count on the SD card.
+  if changed "$D/60-snorbstudio-ioscheduler.rules" /etc/udev/rules.d/60-snorbstudio-ioscheduler.rules; then
+    sudo cp "$D/60-snorbstudio-ioscheduler.rules" /etc/udev/rules.d/
+  fi
+  for Q in /sys/block/mmcblk*/queue/scheduler; do
+    if [ -f "$Q" ] && grep -q bfq "$Q" && ! grep -q '\[bfq\]' "$Q"; then
+      echo bfq | sudo tee "$Q" >/dev/null
+    fi
+  done
+
   sudo systemctl restart snorbstudio
   case $KLIPPER in
     restart) sudo systemctl restart klipper ;;

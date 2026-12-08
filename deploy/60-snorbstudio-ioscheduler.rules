@@ -1,0 +1,2 @@
+# SnorbStudio: BFQ on the SD card so Klipper's disk priority beats slicing's.
+ACTION=="add|change", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq"
