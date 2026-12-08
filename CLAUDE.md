@@ -133,6 +133,10 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   1 MB pieces at ~4 MB/s. `install.sh` gives every klipper*.service Nice −10 + top
   best-effort I/O (drop-in `deploy/klipper-priority.conf`, renices running ones in
   place) and sets the SD card to the BFQ scheduler so I/O priorities count.
+  The copy is paced even with nothing printing (~8 MB/s): a print started seconds after a
+  53 MB file landed in one burst also died. `install.sh` caps kernel write-back
+  (`deploy/99-snorbstudio-writeback.conf`: 8 MB background, 32 MB max). The Pi kernel has
+  the memory cgroup disabled, so systemd memory protection isn't available.
 
 ## Printer facts (Klipper)
 

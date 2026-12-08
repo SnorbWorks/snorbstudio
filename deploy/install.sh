@@ -129,6 +129,12 @@ apply() {
       sudo ionice -c 2 -n 0 -p "$PID" >/dev/null 2>&1
     fi
   done
+  # Small write-back limits: a big new G-code file can't pile up in memory and
+  # then flood the SD card while Klipper needs it.
+  if changed "$D/99-snorbstudio-writeback.conf" /etc/sysctl.d/99-snorbstudio-writeback.conf; then
+    sudo cp "$D/99-snorbstudio-writeback.conf" /etc/sysctl.d/
+    sudo /usr/sbin/sysctl -q -p /etc/sysctl.d/99-snorbstudio-writeback.conf
+  fi
   # The BFQ disk scheduler makes those disk priorities count on the SD card.
   if changed "$D/60-snorbstudio-ioscheduler.rules" /etc/udev/rules.d/60-snorbstudio-ioscheduler.rules; then
     sudo cp "$D/60-snorbstudio-ioscheduler.rules" /etc/udev/rules.d/

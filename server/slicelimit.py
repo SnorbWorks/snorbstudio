@@ -31,6 +31,7 @@ RESUME_BUFFER = 1.0     # s: let it run again once back above this
 MAX_FREEZE = 3.0        # s: never hold the slicer longer than this in one go
 COPY_CHUNK = 1 << 20    # bytes per synced write to the SD card
 COPY_RATE = 4 << 20     # bytes per second while printing
+IDLE_RATE = 8 << 20     # bytes per second otherwise (a print may start any moment)
 
 
 def _ports():
@@ -137,11 +138,11 @@ class Brake:
 
 
 def gentle_copy(src, dst, busy):
-    """Copy src to dst. While printing: 1 MB synced pieces at ~4 MB/s, pausing
-    whenever a printer's move buffer is low. Then remove src."""
-    if not busy:
-        shutil.move(src, dst)
-        return
+    """Copy src to dst in 1 MB synced pieces (never one big burst: on
+    2026-12-08 a print started seconds after a 53 MB file landed at full speed
+    and stopped with "Timer too close"). ~8 MB/s, or ~4 MB/s while printing
+    and pausing whenever a printer's move buffer is low. Then remove src."""
+    rate = COPY_RATE if busy else IDLE_RATE
     tmp = dst + ".part"
     try:
         with open(src, "rb") as a, open(tmp, "wb") as b:
@@ -154,11 +155,11 @@ def gentle_copy(src, dst, busy):
                 b.flush()
                 getattr(os, "fdatasync", os.fsync)(b.fileno())
                 done += len(chunk)
-                ahead = done / COPY_RATE - (time.monotonic() - t0)
+                ahead = done / rate - (time.monotonic() - t0)
                 if ahead > 0:
                     time.sleep(ahead)
                 waited = 0.0
-                while waited < MAX_FREEZE:
+                while busy and waited < MAX_FREEZE:
                     buf = lowest_buffer(busy)
                     if buf is None or buf >= RESUME_BUFFER:
                         break
