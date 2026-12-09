@@ -4,8 +4,8 @@
 The Pi serves SnorbStudio with nginx + studio_server.py next to Klipper. This
 does the same job for a computer that has no printer: it hands out web/ and
 answers the part of /studio-api/ that keeps saved work (SnorbCAD parts,
-footprints, components, SnorbCAM jobs, models). There is no slicing and no
-printer here. Like the Pi it follows master on GitHub: it looks once when it
+footprints, components, SnorbCAM jobs, models). It passes SnorbBurn and
+SnorbCut requests on to their bridges. There is no slicing and no printer here. Like the Pi it follows master on GitHub: it looks once when it
 starts and when someone presses Check now (Settings), and installs when asked.
 
 It marks the page as an office copy (data-host="office" on <html>), and the
@@ -54,8 +54,8 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".wasm": "application/wasm", ".png": "image/png", ".jpg": "image/jpeg",
          ".svg": "image/svg+xml", ".ico": "image/x-icon", ".stl": "model/stl",
          ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8"}
-# what the Pi passes on to the printer or the ShopBot; nothing answers those here
-ELSEWHERE = ("/websocket", "/printer/", "/api/", "/access/", "/machine/", "/server/", "/cut-api/")
+# what the Pi passes on to the printer; nothing answers those here
+ELSEWHERE = ("/websocket", "/printer/", "/api/", "/access/", "/machine/", "/server/")
 # the parts of /studio-api/ that need the printer's Pi
 PI_ONLY = ("slice", "jobs", "gcode", "calibration", "printers")
 
@@ -192,14 +192,65 @@ def bridge(address, path, method="GET", body=None, ctype=None, timeout=6):
         return e.code, e.headers.get("Content-Type", "application/json"), e.read()
 
 
-def clean_address(a):
+def clean_address(a, port="8766"):
     a = re.sub(r"^https?://", "", str(a).strip()).split("/")[0]
     if not re.fullmatch(r"[A-Za-z0-9.\-]{1,80}(:\d{2,5})?", a):
         return None
-    return a if ":" in a else a + ":8766"
+    return a if ":" in a else a + ":" + port
+
+
+# ---------------------------------------------------------------- SnorbCut: the ShopBot
+# The ShopBot laptop runs its own bridge (not in this repo). Like the Pi, this copy passes
+# /cut-api/... on to it. The laptop's address is private, so it is kept beside the saved work,
+# never in the repo: one line in cut-bridge.txt, a computer's name or address (port 8765 unless
+# given). Without that file SnorbCut just says the ShopBot isn't reachable.
+CUT_BRIDGE = os.path.join(DATA, "cut-bridge.txt")
+
+
+def cut_address():
+    try:
+        with open(CUT_BRIDGE) as f:
+            lines = [l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
+    except OSError:
+        return None
+    return clean_address(lines[0], "8765") if lines else None
+
+
+def cut_bridge(address, path, method="GET", body=None, ctype=None, timeout=30):
+    """Ask the ShopBot's bridge; (status, content type, bytes)."""
+    req = urllib.request.Request("http://%s/api/%s" % (address, path), data=body, method=method)
+    # Owner safety rule: starting, resuming and moving happen only at the ShopBot laptop. The bridge
+    # decides that itself; this header says plainly the request was passed on, so it can never be
+    # taken for someone at the machine, even if this copy and the bridge ever share a computer.
+    req.add_header("X-Forwarded-For", "snorbstudio-office")
+    if ctype:
+        req.add_header("Content-Type", ctype)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers.get("Content-Type", "application/json"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type", "application/json"), e.read()
 
 
 class Office(ss.Handler):
+    def cut(self, method):
+        address = cut_address()
+        if not address:
+            return self.send_json({"ok": False, "offline": True, "message": "This copy of SnorbStudio has not been told where the ShopBot is."}, 502)
+        rest = self.path[len("/cut-api/"):]
+        body = self.body() if method == "POST" else None
+        try:
+            code, ctype, raw = cut_bridge(address, rest, method, body, self.headers.get("Content-Type"), timeout=30 if body else 8)
+        except (OSError, ValueError):
+            return self.send_json({"ok": False, "offline": True, "message": "The ShopBot laptop is not answering. Is it on, with the bridge running?"}, 502)
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+        return None
+
     def burn(self, method):
         parts = [p for p in self.path.split("?")[0].split("/") if p][1:]
         query = self.path.split("?", 1)[1] if "?" in self.path else ""
@@ -300,6 +351,8 @@ class Office(ss.Handler):
     def do_GET(self):
         if self.path.startswith("/burn-api/"):
             return self.burn("GET")
+        if self.path.startswith("/cut-api/"):
+            return self.cut("GET")
         a = self.api()
         if a is None:
             return self.page()
@@ -331,6 +384,8 @@ class Office(ss.Handler):
     def do_POST(self):
         if self.path.startswith("/burn-api/"):
             return self.burn("POST")
+        if self.path.startswith("/cut-api/"):
+            return self.cut("POST")
         parts = self.route() if self.api() == "update" else []
         if parts == ["update", "check"]:
             UPDATES.check()

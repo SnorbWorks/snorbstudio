@@ -186,7 +186,7 @@ const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const store = { get(k, d) { try { const v = localStorage.getItem('snorbcut.' + k); return v === null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('snorbcut.' + k, v); } catch (e) { } } };
 const S = { bedW: +store.get('bedW', 96), bedH: +store.get('bedH', 48), bit: +store.get('bit', 0.25), rapid: +store.get('rapid', 4), safe: +store.get('safe', 1), chime: store.get('chime', '1') === '1' };
-// Inside SnorbStudio this page lives at /cut/ and the Pi passes /cut-api/ on to the ShopBot laptop; on the laptop itself it talks to the bridge directly.
+// Inside SnorbStudio this page lives at /cut/ and SnorbStudio (the Pi, or an office copy) passes /cut-api/ on to the ShopBot laptop; on the laptop itself it talks to the bridge directly.
 const EMB = location.pathname.indexOf('/cut/') === 0, API = EMB ? '/cut-api' : '/api';
 const framed = () => { try { return window.frameElement || null; } catch (e) { return null; } };
 const hiddenNow = () => { const f = framed(); return document.hidden || (f && !f.offsetParent); };
@@ -718,14 +718,14 @@ for (const [id, k] of [['sw', 'bedW'], ['sh', 'bedH'], ['sb', 'bit'], ['sr', 'ra
 $('chime').checked = S.chime; $('chime').onchange = () => { S.chime = $('chime').checked; store.set('chime', S.chime ? '1' : '0'); };
 loadJobs();
 
-// ---------- the SnorbCut library: cut jobs saved from SnorbCAM, kept on the SnorbStudio Pi ----------
+// ---------- the SnorbCut library: cut jobs saved from SnorbCAM, kept by the copy of SnorbStudio showing this page ----------
 // Only inside SnorbStudio (the laptop's own page has no Pi to ask).
 const LIB = '/studio-api/cam';
 async function loadLib() {
   if (!EMB) return;
   $('libbox').hidden = false;
   const host = $('lib'); let items;
-  try { items = (await (await fetch(LIB)).json()).cam || []; } catch (e) { host.textContent = 'The library could not be read from the Pi.'; return; }
+  try { items = (await (await fetch(LIB)).json()).cam || []; } catch (e) { host.textContent = 'The library could not be read from SnorbStudio.'; return; }
   host.innerHTML = ''; host.className = 'lib';
   if (!items.length) { host.textContent = 'Nothing saved yet. In SnorbCAM, press Save or Send to SnorbCut.'; return; }
   const btn = (label, cls, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
@@ -734,7 +734,7 @@ async function loadLib() {
     const t = document.createElement('b'); t.textContent = it.name;
     const when = document.createElement('span'); when.textContent = 'Saved ' + new Date(it.modified * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
     const row = document.createElement('div');
-    const get = async () => { try { return await (await fetch(LIB + '/' + encodeURIComponent(it.name) + '.json')).json(); } catch (e) { say('Could not read ' + it.name + ' from the Pi.'); return null; } };
+    const get = async () => { try { return await (await fetch(LIB + '/' + encodeURIComponent(it.name) + '.json')).json(); } catch (e) { say('Could not read ' + it.name + ' from SnorbStudio.'); return null; } };
     row.appendChild(btn('Load on the ShopBot', 'go', async () => {
       const j = await get(); if (!j) return;
       if (!j.plan) { say(it.name + ' has no cuts worked out in it. Open it in SnorbCAM and press Save, then load it here.'); return; }

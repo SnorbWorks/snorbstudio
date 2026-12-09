@@ -78,7 +78,8 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   service; plan: a shared server later, and a SnorbBurn app for laser
   engravers). One Python program hands out `web/` and the saved-work part of
   `/studio-api/` (the Pi's own handler, pointed at `~/SnorbStudio-office`); no
-  slicing, nothing for `/cut-api/` or the printer. **Owner rule: GitHub holds
+  slicing, nothing for the printer. It passes `/cut-api/` on to the ShopBot's
+  bridge, as the Pi does (see "SnorbCut"). **Owner rule: GitHub holds
   the main copy and the office copy follows it, like the Pi.** The office copy
   is its own checkout (not the folder work is done in); it looks for updates
   once at start-up and on **Check now** in Settings, and **Install now** does a
@@ -220,6 +221,11 @@ shop, on another network). A small bridge program on that laptop reads SB3's
 position and state and can press its Stop/Pause; it is **not in this repo**.
 The Pi relays `/cut-api/` to the bridge over Tailscale (`deploy/nginx-studio.conf`;
 the laptop's address is only in `/etc/nginx/snippets/studio-cut.conf` on the Pi).
+The office copy relays it too (`cut()` in `deploy/office_host.py`; the address
+is one line in `cut-bridge.txt` in its saved-work folder, never in the repo;
+test: `python3 deploy/test_office_cut.py`). **Owner: the Pi copy and the office
+copy are two separate installs of the same app**, each with its own SnorbCut
+library and Settings; both can watch the one bridge at once.
 
 - `web/cut/index.html` is the **same file** the bridge serves on the laptop
   (there it talks to `/api/` directly). Keep it self-contained: plain JS, no
@@ -232,7 +238,8 @@ the laptop's address is only in `/etc/nginx/snippets/studio-cut.conf` on the Pi)
 - **Owner safety rule:** from anywhere: watch, Pause, Stop, send a job file.
   **Only on the laptop itself** (the bridge checks the request is local, not
   the page): Start, Resume after a pause, moves, zeroing, router on/off.
-  Never add a way around that through the Pi.
+  Never add a way around that through the Pi or the office copy (both say the
+  request was passed on; the office copy sends `X-Forwarded-For`).
 
 ## SnorbBurn
 
