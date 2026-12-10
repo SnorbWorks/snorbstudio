@@ -233,13 +233,19 @@ library and Settings; both can watch the one bridge at once.
 - **SnorbCut library** (owner: cut jobs do not share space with SnorbPrint's
   files): SnorbCAM's Save and Send to SnorbCut store the job in
   `/studio-api/cam` with its plan text in a `plan` field (stripped on open).
-  The SnorbCut page lists them under Library (only inside SnorbStudio) with
-  Load on the ShopBot / Open in SnorbCAM / Delete. Nothing CNC goes in Files.
+  The SnorbCut page's Library button (only inside SnorbStudio) opens them as a
+  list with Load on the ShopBot / Open in SnorbCAM / Delete. Nothing CNC goes in Files.
 - **Owner safety rule:** from anywhere: watch, Pause, Stop, send a job file.
   **Only on the laptop itself** (the bridge checks the request is local, not
   the page): Start, Resume after a pause, moves, zeroing, router on/off.
   Never add a way around that through the Pi or the office copy (both say the
   request was passed on; the office copy sends `X-Forwarded-For`).
+- **Side panel (owner, 2026-12-10):** everything used often stays in view with
+  no scrolling: Start / Pause / Resume / Stop in one row, then Send a file,
+  Jobs on ShopBot and Library as buttons (the last two open lists over the
+  page), then the move pad with Step, Speed and Router beside it, Go to X/Y
+  (Enter sends, Go does too), Zero, Send to (homes and saved spots) and Cut
+  from. Explanations live in tooltips and the confirm boxes, not in the panel.
 
 ## SnorbBurn
 

@@ -9,7 +9,7 @@
           --sheet:#3a2942; --grid:#4b3755; --plan:#8f6f99; --done:#ffd9ff; --rapid:#6e5c76; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  .app { display: grid; grid-template-columns: 1fr 340px; height: 100%; }
+  .app { display: grid; grid-template-columns: 1fr 384px; height: 100%; }
   .view { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
   .tabs { position: absolute; left: 12px; top: 12px; display: flex; gap: 6px; z-index: 2; }
@@ -17,42 +17,65 @@
   .tabs button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
   .tools { position: absolute; right: 12px; top: 12px; display: flex; gap: 6px; z-index: 2; }
   .hud { position: absolute; left: 12px; bottom: 10px; color: var(--dim); font-size: 12px; pointer-events: none; }
-  .side { background: var(--panel); border-left: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+  .side { background: var(--panel); border-left: 1px solid var(--line); padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; overflow: auto; }
   h1 { font-size: 13px; margin: 6px 0 0; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
-  .state { font-size: 19px; font-weight: 600; }
-  .state small { display: block; font-size: 12px; font-weight: 400; color: var(--dim); margin-top: 2px; word-break: break-all; }
+  .state { font-size: 17px; font-weight: 600; display: flex; align-items: center; white-space: nowrap; }
+  .state small { flex: 1; min-width: 0; font-size: 12px; font-weight: 400; color: var(--dim); margin-left: 10px; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .dot { flex: none; }
   .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--dim); margin-right: 8px; }
   .dot.run { background: var(--ok); } .dot.pause { background: var(--warn); } .dot.off { background: var(--stop); }
-  .bar { height: 8px; border-radius: 4px; background: var(--panel2); overflow: hidden; }
+  .bar { flex: none; height: 6px; border-radius: 4px; background: var(--panel2); overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
   .times { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; font-variant-numeric: tabular-nums; }
-  .times div { background: var(--panel2); border-radius: 8px; padding: 6px 8px; }
-  .times b { display: block; font-size: 11px; font-weight: 500; color: var(--dim); }
-  .times span { font-size: 17px; }
+  .times div { background: var(--panel2); border-radius: 6px; padding: 2px 8px; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .times b { font-size: 11px; font-weight: 500; color: var(--dim); }
+  .times span { font-size: 13px; }
   .pos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-variant-numeric: tabular-nums; }
-  .pos div { background: var(--panel2); border-radius: 8px; padding: 6px 8px; }
-  .pos b { color: var(--dim); font-weight: 600; font-size: 11px; display: block; }
-  .pos span { font-size: 19px; }
+  .pos div { background: var(--panel2); border-radius: 8px; padding: 4px 8px; display: flex; align-items: baseline; gap: 8px; }
+  .pos b { color: var(--accent); font-weight: 600; font-size: 12px; }
+  .pos span { font-size: 19px; flex: 1; text-align: right; }
   button { font: inherit; border: 0; border-radius: 9px; padding: 10px 12px; cursor: pointer; color: var(--bg); background: var(--accent); font-weight: 600; }
   button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
   button.stop { background: var(--stop); color: #fff; }
   button.warn { background: var(--warn); }
   button.go { background: var(--ok); }
   button:disabled { opacity: .35; cursor: default; }
-  .main3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-  .main3 button { padding: 18px 6px; font-size: 16px; }
+  .main4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .main4 button { padding: 18px 2px; font-size: 16px; }
+  .row3 { display: flex; gap: 6px; } .row3 button { flex: 1; padding: 7px 4px; font-size: 13px; white-space: nowrap; }
+  .note.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row { display: flex; gap: 8px; align-items: center; }
   .row > * { flex: 1; min-width: 0; }
   .note { font-size: 12px; color: var(--dim); }
-  .msg { font-size: 13px; min-height: 18px; color: var(--warn); }
+  .msg { font-size: 13px; color: var(--warn); } .msg:empty, #prompts:empty, #zcards:empty, #plancard:empty, #zinfo:empty { display: none; }
+  #prompts, #zcards { display: flex; flex-direction: column; gap: 7px; }
   .card { border: 1px solid var(--warn); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .card b { color: var(--warn); }
   .card pre { margin: 0; white-space: pre-wrap; font: inherit; font-size: 13px; color: var(--text); }
   .card .btns { display: flex; flex-wrap: wrap; gap: 6px; }
   .card .btns button { flex: 1; padding: 8px; }
-  .jog { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-  .jog button { padding: 14px 0; background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  #ctl { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 7px; }
+  .pad { display: grid; grid-template-columns: 190px 1fr; gap: 12px; }
+  .jog { display: grid; grid-template-columns: repeat(3, 1fr) 1.1fr; gap: 5px; }
+  .jog button { padding: 0; height: 40px; font-size: 15px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  .jog button.z { margin-left: 8px; border-color: var(--plan); }
+  .jog button:not(:disabled):active, .seg button:not(:disabled):active { background: var(--accent); color: var(--bg); }
   .jog .sp { visibility: hidden; }
+  .opts { display: grid; grid-template-columns: auto 1fr; gap: 5px 8px; align-items: center; align-content: space-between; }
+  .lab { font-size: 11px; color: var(--dim); white-space: nowrap; }
+  .seg, .seg2 { display: flex; } .seg button, .seg2 button { flex: 1; padding: 0; height: 36px; font-size: 13px; border-radius: 0; background: var(--panel2); color: var(--text); border: 1px solid var(--line); margin-left: -1px; font-weight: 500; }
+  .seg button:first-child, .seg2 button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; } .seg button:last-child, .seg2 button:last-child { border-radius: 0 8px 8px 0; }
+  .seg button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 700; }
+  #ron.on { background: var(--ok); color: var(--bg); border-color: var(--ok); font-weight: 700; }
+  .line { display: flex; gap: 5px; align-items: center; } .line.wrap { flex-wrap: wrap; }
+  .line > .lab { flex: none; width: 46px; }
+  .line button { flex: 1; padding: 8px 4px; font-size: 13px; white-space: nowrap; } .line.wrap button { flex: none; padding: 8px 10px; }
+  .line select { flex: 1; padding: 6px 8px; font-size: 13px; }
+  .xy { flex: 1; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--accent); font-weight: 600; } .xy input { padding: 7px 8px; }
+  #goto { flex: none; padding: 8px 16px; }
+  #places { display: contents; }
+  .chip { display: inline-flex; } .chip button:first-child { border-radius: 9px 0 0 9px; } .chip button:last-child { border-radius: 0 9px 9px 0; padding: 8px 7px; margin-left: 1px; opacity: .8; }
+  #zinfo { font-size: 11px; }
   select, input[type=number], input[type=text], input[type=password] { font: inherit; width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
   .io { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--dim); flex-wrap: wrap; }
@@ -60,13 +83,12 @@
   .io i.on { background: var(--ok); color: var(--bg); border-color: var(--ok); }
   .grp { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .grp > b { font-size: 13px; }
-  .place { display: flex; gap: 6px; align-items: center; margin-top: 6px; } .place span { flex: 1; min-width: 0; font-size: 13px; } .place small { display: block; color: var(--dim); font-size: 11px; } .place button { padding: 7px 12px; }
   .plan { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
   .plan > b { font-size: 13px; } .plan ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
   .plan li { display: flex; gap: 6px; color: var(--dim); } .plan li i { font-style: normal; width: 14px; flex: none; text-align: center; }
   .plan li.done { color: var(--ok); } .plan li.now { color: var(--text); font-weight: 600; } .plan li.step { font-style: italic; }
   .plan .stepbox { border: 1px solid var(--warn); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 8px; } .plan .stepbox b { color: var(--warn); }
-  .lib { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .lib { display: flex; flex-direction: column; gap: 6px; }
   .lib .it { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
   .lib .it b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lib .it span { font-size: 11px; color: var(--dim); }
   .lib .it div { display: flex; gap: 4px; flex-wrap: wrap; } .lib .it button { padding: 3px 8px; font-size: 12px; width: auto; }
@@ -76,6 +98,8 @@
   details > div { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
   .modal { position: fixed; inset: 0; background: rgba(10, 5, 14, .7); display: none; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
   .modal.on { display: flex; }
+  .modal .box.wide { max-width: 460px; max-height: 86vh; } .list { overflow: auto; display: flex; flex-direction: column; gap: 6px; min-height: 40px; } .list[hidden] { display: none; }
+  .list .job { text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line); font-weight: 500; padding: 8px 10px; } .list .job small { display: block; color: var(--dim); font-size: 11px; }
   .modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; max-width: 380px; width: 100%; display: flex; flex-direction: column; gap: 12px; }
   @media (max-width: 800px) { .app { grid-template-columns: 1fr; grid-template-rows: 44vh 1fr; } .side { border-left: 0; border-top: 1px solid var(--line); } }
 </style>
@@ -94,72 +118,57 @@
     <div class="times">
       <div><b>Done</b><span id="pct">-</span></div>
       <div><b>Elapsed</b><span id="tel">-</span></div>
-      <div><b>Remaining</b><span id="trem">-</span></div>
+      <div><b>Left</b><span id="trem">-</span></div>
     </div>
     <div class="pos"><div><b>X</b><span id="px">-</span></div><div><b>Y</b><span id="py">-</span></div><div><b>Z</b><span id="pz">-</span></div></div>
-    <div class="main3">
+    <div class="main4">
+      <button class="go" id="start" disabled>Start</button>
       <button class="warn" id="pause" disabled>Pause</button>
       <button class="go" id="resume" disabled>Resume</button>
       <button class="stop" id="stop" disabled>Stop</button>
     </div>
+    <input type="file" id="pick" accept=".sbp,.nc,.gcode,.tap" hidden>
+    <div class="row3"><button class="ghost" id="send">Send a file</button><button class="ghost" id="jobsbtn">Jobs on ShopBot</button><button class="ghost" id="libbtn" hidden>Library</button></div>
+    <div class="note one" id="jobinfo">No job yet.</div>
     <div class="msg" id="msg"></div>
     <div id="prompts"></div>
     <div id="zcards"></div>
     <div id="plancard"></div>
 
-    <h1>Job</h1>
-    <div class="note" id="jobinfo">No job yet.</div>
-    <input type="file" id="pick" accept=".sbp,.nc,.gcode,.tap" hidden>
-    <div class="row"><button class="ghost" id="send">Send a file</button><select id="jobs"><option value="">Jobs on the ShopBot PC</option></select></div>
-    <button class="go" id="start" disabled>Start job</button>
-
-    <details id="libbox" hidden open>
-      <summary>Library</summary>
-      <div>
-        <div class="note">Cut jobs saved from SnorbCAM. They are kept apart from the printer's files.</div>
-        <div id="lib"></div>
-      </div>
-    </details>
-
-    <details id="ctl">
-      <summary>Machine control</summary>
-      <div>
-        <div class="row"><span class="note" id="lockstate"></span></div>
-        <div class="row">
-          <label>Step<select id="step"><option>0.01</option><option>0.1</option><option selected>1</option><option>5</option><option>12</option></select></label>
-          <label>Speed<select id="spd"><option value="M">Move (slow)</option><option value="J">Jog (fast)</option></select></label>
-        </div>
+    <div id="ctl">
+      <div class="note" id="lockstate" hidden></div>
+      <div class="pad">
         <div class="jog">
-          <button class="sp"></button><button data-j="0,1,0">Y+</button><button class="sp"></button><button data-j="0,0,1">Z+</button>
-          <button data-j="-1,0,0">X-</button><button class="sp"></button><button data-j="1,0,0">X+</button><button class="sp"></button>
-          <button class="sp"></button><button data-j="0,-1,0">Y-</button><button class="sp"></button><button data-j="0,0,-1">Z-</button>
+          <button class="sp"></button><button data-j="0,1,0">Y+</button><button class="sp"></button><button data-j="0,0,1" class="z">Z+</button>
+          <button data-j="-1,0,0">X&minus;</button><button class="sp"></button><button data-j="1,0,0">X+</button><button class="sp"></button>
+          <button class="sp"></button><button data-j="0,-1,0">Y&minus;</button><button class="sp"></button><button data-j="0,0,-1" class="z">Z&minus;</button>
         </div>
-        <div class="row"><label>Go to X<input type="number" id="gx" step="any"></label><label>Go to Y<input type="number" id="gy" step="any"></label><button class="ghost" id="goto" style="align-self:flex-end">Go</button></div>
-        <div class="grp">
-          <b>Machine Home</b>
-          <div class="note">The machine's own zero, found with its sensors. It does not change from job to job.</div>
-          <div class="row"><button id="homexy">Home X and Y</button><button id="platez">Zero Z on the plate</button></div>
-          <div class="row"><button class="ghost" id="gomachine">Go to Machine Home</button></div>
-          <div class="note" id="zinfo"></div>
+        <div class="opts">
+          <div class="lab">Step</div>
+          <div class="seg" id="step"><button data-v="0.01">.01</button><button data-v="0.1">.1</button><button data-v="1">1</button><button data-v="5">5</button><button data-v="12">12</button></div>
+          <div class="lab">Speed</div>
+          <div class="seg" id="spd"><button data-v="M">Slow</button><button data-v="J">Fast</button></div>
+          <div class="lab">Router</div>
+          <div class="seg2"><button class="ghost" id="ron">On</button><button class="ghost" id="roff">Off</button></div>
         </div>
-        <div class="grp">
-          <b>Project Home</b>
-          <div class="note">A temporary zero for one job, anywhere on the table.</div>
-          <div class="row"><button class="ghost" id="setproject">Set Project Home here</button><button class="ghost" id="goproject">Go to Project Home</button></div>
-          <label>Jobs cut from<select id="cutfrom"><option value="machine">Machine Home</option><option value="project">Project Home</option></select></label>
-          <div class="note" id="pinfo"></div>
-          <div class="row"><button class="ghost" id="zeroz">Z = 0 at this height (no plate)</button></div>
-        </div>
-        <div class="grp">
-          <b>Saved spots</b>
-          <div class="note">Places to send the head to, like Load Bit or Load Material. Z lifts to the travel height first.</div>
-          <div id="places"></div>
-          <div class="row"><button class="ghost" id="saveplace">Save this spot…</button></div>
-        </div>
-        <div class="row"><button class="ghost" id="ron">Router on</button><button class="ghost" id="roff">Router off</button></div>
-        <div class="io" id="io"></div>
       </div>
-    </details>
+      <div class="line"><span class="lab">Go to</span><span class="xy">X<input type="number" id="gx" step="any" title="Type X, then Y, and press Enter"></span><span class="xy">Y<input type="number" id="gy" step="any" title="Press Enter to send the head here"></span><button id="goto">Go</button></div>
+      <div class="line"><span class="lab">Zero</span>
+        <button id="homexy" title="Machine Home: the gantry finds its X and Y sensors">Home X Y</button>
+        <button id="platez" title="Zero Z with the plate under the bit">Z on plate</button>
+        <button class="ghost" id="setproject" title="Project Home: jobs cut from where the bit is now">X Y here</button>
+        <button class="ghost" id="zeroz" title="Z = 0 at the height the bit is at now, no plate">Z here</button>
+      </div>
+      <div class="line wrap"><span class="lab">Send to</span>
+        <button class="ghost" id="gomachine" title="Go to Machine Home">Machine Home</button>
+        <button class="ghost" id="goproject" title="Go to Project Home">Project Home</button>
+        <span id="places"></span>
+        <button class="ghost" id="saveplace" title="Save where the head is now as a named spot (X and Y)">+ Save spot</button>
+      </div>
+      <div class="line"><span class="lab">Cut from</span><select id="cutfrom" title="Which zero jobs cut from. The head does not move."><option value="machine">Machine Home</option><option value="project">Project Home</option></select></div>
+      <div class="note" id="zinfo"></div>
+      <div class="io" id="io"></div>
+    </div>
 
     <details>
       <summary>Settings</summary>
@@ -169,11 +178,19 @@
         <div class="row"><label>Travel height (Z lifts to this before going Home or to a saved spot)<input type="number" id="ss" step="any"></label></div>
         <label class="row" style="flex-direction:row"><input type="checkbox" id="chime" style="flex:0"> <span>Sound when a job finishes</span></label>
         <div class="note">Sizes are in the units SB3 is set to. Time remaining is an estimate from the job's feed rates and adjusts as the cut runs.</div>
+        <div class="note">The E-stop on the machine is the emergency stop. Pause and Stop here work SB3's own controls over the network.</div>
       </div>
     </details>
-    <div class="note">The E-stop on the machine is the emergency stop. Pause and Stop here work SB3's own controls over the network.</div>
   </div>
 </div>
+
+<div class="modal" id="pop"><div class="box wide">
+  <b id="poptitle"></b>
+  <div class="note" id="popnote"></div>
+  <div class="list" id="joblist" hidden></div>
+  <div class="list" id="lib" hidden></div>
+  <div class="row"><button class="ghost" id="popclose">Close</button></div>
+</div></div>
 
 <div class="modal" id="modal"><div class="box">
   <div id="mtext"></div>
@@ -501,14 +518,30 @@ async function command(c, confirmText) {
   if (confirmText && !await ask(confirmText, { ok: 'Yes' })) return;
   post(API + '/command', c, true);
 }
+// Step and Speed: rows of buttons; the choice is remembered on this device.
+function seg(id, key, dflt) {
+  const host = $(id), set = v => { host.dataset.v = v; store.set(key, v); host.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
+  host.querySelectorAll('button').forEach(b => b.addEventListener('click', () => set(b.dataset.v)));
+  const v = store.get(key, dflt); set([...host.querySelectorAll('button')].some(b => b.dataset.v === v) ? v : dflt);
+}
+seg('step', 'step', '1'); seg('spd', 'spd', 'M');
+// Nothing that moves the machine is live until the ShopBot has answered.
+document.querySelectorAll('#ctl button').forEach(b => { if (!b.closest('.seg')) b.disabled = true; });
 document.querySelectorAll('[data-j]').forEach(b => b.onclick = () => {
   if (!last) return;
-  const [dx, dy, dz] = b.dataset.j.split(',').map(Number), step = +$('step').value, fast = $('spd').value === 'J';
+  const [dx, dy, dz] = b.dataset.j.split(',').map(Number), step = +$('step').dataset.v, fast = $('spd').dataset.v === 'J';
   if (dz) command((dz < 0 || !fast ? 'MZ,' : 'JZ,') + (last.z + dz * step).toFixed(4));
   else if (dx) command((fast ? 'JX,' : 'MX,') + (last.x + dx * step).toFixed(4));
   else command((fast ? 'JY,' : 'MY,') + (last.y + dy * step).toFixed(4));
 });
-$('goto').onclick = () => { const x = $('gx').value, y = $('gy').value; if (x === '' || y === '') return say('Enter both X and Y.'); command(($('spd').value === 'J' ? 'J2,' : 'M2,') + (+x).toFixed(4) + ',' + (+y).toFixed(4)); };
+$('goto').onclick = () => { const x = $('gx').value, y = $('gy').value; if (x === '' || y === '') return say('Enter both X and Y.'); if ($('goto').disabled) return say(st && !st.local ? AWAY : 'The machine is busy.'); command(($('spd').dataset.v === 'J' ? 'J2,' : 'M2,') + (+x).toFixed(4) + ',' + (+y).toFixed(4)); };
+// Enter in either box sends the head there (Enter in X with Y still empty moves on to Y); the Go button does the same.
+for (const id of ['gx', 'gy']) $(id).addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return; e.preventDefault();
+  if (id === 'gx' && $('gy').value === '') { $('gy').focus(); return; }
+  if (id === 'gy' && $('gx').value === '') { $('gx').focus(); return; }
+  $('goto').onclick();
+});
 $('zeroz').onclick = () => command('ZZ', 'Set Z to zero at the height the bit is at now? This does not use the plate.');
 async function home(what, confirmText, name) {
   if (!await needPin()) return;
@@ -529,17 +562,17 @@ function renderHomes(s) {
   const f = v => (+v).toFixed(2), known = !!s.mref, off = s.off || [0, 0];
   const key = JSON.stringify([s.mref, s.zeroIs, s.off, s.proj, s.places, s.local, s.queued]); if (renderHomes.key === key) return; renderHomes.key = key;
   $('cutfrom').value = s.zeroIs === 'project' ? 'project' : 'machine';
-  $('pinfo').textContent = !known ? (s.zeroIs === 'project' ? 'Jobs cut from the Project Home you set. Its distance from Machine Home is not known until X and Y are homed on the sensors.' : 'Home X and Y on the sensors so SnorbCut knows where Machine Home is.')
-    : s.proj ? 'Project Home is X ' + f(s.proj[0]) + ', Y ' + f(s.proj[1]) + ' from Machine Home.' + (s.zeroIs === 'project' ? ' Jobs cut from it.' : ' Not in use: jobs cut from Machine Home.') : 'No Project Home stored. Jobs cut from Machine Home.';
+  $('goproject').title = s.proj && known ? 'Go to Project Home (X ' + f(s.proj[0]) + ', Y ' + f(s.proj[1]) + ' from Machine Home)' : 'Go to Project Home';
+  $('saveplace').title = known ? 'Save where the head is now as a named spot (X and Y)' : 'Home X Y on the sensors first; spots are measured from Machine Home';
   const host = $('places'); host.innerHTML = '';
   for (const p of (s.places || [])) {
-    const r = document.createElement('div'); r.className = 'place';
-    const t = document.createElement('span'); t.textContent = p.name; const sm = document.createElement('small'); sm.textContent = 'X ' + f(p.x) + ', Y ' + f(p.y) + ' from Machine Home'; t.appendChild(sm); r.appendChild(t);
-    const g = document.createElement('button'); g.textContent = 'Go'; g.dataset.need = 'mref'; g.onclick = () => home('goplace', 'Send the head to ' + p.name + '? ' + lift(), p.name); r.appendChild(g);
-    const x = document.createElement('button'); x.className = 'ghost'; x.textContent = 'Remove'; x.onclick = () => home('delplace', 'Remove the saved spot ' + p.name + '?', p.name); r.appendChild(x);
+    const r = document.createElement('span'); r.className = 'chip';
+    const g = document.createElement('button'); g.textContent = p.name; g.dataset.need = 'mref'; g.title = 'Go to ' + p.name + ' (X ' + f(p.x) + ', Y ' + f(p.y) + ' from Machine Home)';
+    g.onclick = () => home('goplace', 'Send the head to ' + p.name + '? ' + lift(), p.name); r.appendChild(g);
+    const x = document.createElement('button'); x.textContent = '\u00d7'; x.title = 'Remove ' + p.name; x.onclick = () => home('delplace', 'Remove the saved spot ' + p.name + '?', p.name); r.appendChild(x);
     host.appendChild(r);
   }
-  if (!(s.places || []).length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = known ? 'None saved yet.' : 'Home X and Y on the sensors first; spots are measured from Machine Home.'; host.appendChild(n); }
+  ctlLock();
 }
 // where the bed sits in the job's coordinates: its corner is Machine Home
 const bedO = () => (st && st.mref && st.off) ? [-st.off[0], -st.off[1]] : [0, 0];
@@ -551,7 +584,7 @@ let planFrom = 0;
 function renderPlan(s) {
   const p = s.plan, host = $('plancard');
   const key = JSON.stringify([p, s.local, s.zz, s.task, s.queued, planFrom]); if (renderPlan.key === key) return; renderPlan.key = key;
-  host.innerHTML = ''; $('start').textContent = p ? 'Start plan' : 'Start job';
+  host.innerHTML = ''; $('start').title = p ? 'Start the plan' : 'Start the job';
   if (!p) return;
   const box = document.createElement('div'); box.className = 'plan';
   const live = ['starting', 'cutting', 'moving', 'waiting'].includes(p.state);
@@ -600,8 +633,8 @@ const ZTXT = { '': 'not zeroed since SnorbCut started', check: 'waiting for you 
 const ZXY = { '': 'not homed since SnorbCut started', check: 'homed, waiting for you to check it', sensors: 'homed on the sensors', here: 'not homed since SnorbCut started' };
 function renderZero(s) {
   const line = (name, v, at) => name + ': ' + (ZTXT[v] || ZTXT['']) + (at && v ? ', ' + at : '');
-  const info = 'X and Y: ' + (s.mref ? (s.zxy === 'check' ? ZXY.check : ZXY.sensors) : ZXY['']) + '\n' + line('Z', s.zz, s.zzAt);
-  if ($('zinfo').textContent !== info) { $('zinfo').textContent = info; $('zinfo').style.whiteSpace = 'pre-line'; }
+  const info = 'X Y: ' + (s.mref ? (s.zxy === 'check' ? ZXY.check : ZXY.sensors) : ZXY['']) + '  \u00b7  ' + line('Z', s.zz, s.zzAt);
+  if ($('zinfo').textContent !== info) $('zinfo').textContent = info;
   const key = [s.zxy, s.zz, s.local, s.zxy === 'check' || s.zz === 'check' ? s.x + ',' + s.y + ',' + s.z : ''].join('|');
   if (renderZero.key === key) return; renderZero.key = key;
   const host = $('zcards'); host.innerHTML = '';
@@ -624,12 +657,31 @@ $('send').onclick = () => $('pick').click();
 $('pick').onchange = async () => {
   const f = $('pick').files[0]; if (!f) return;
   const j = await post(API + '/job?name=' + encodeURIComponent(f.name), await f.text());
-  $('pick').value = ''; if (j && j.ok) { jobSeen = null; loadJobs(); }
+  $('pick').value = ''; if (j && j.ok) jobSeen = null;
 };
-$('jobs').onchange = async () => { const n = $('jobs').value; if (!n) return; await post(API + '/open?name=' + encodeURIComponent(n)); $('jobs').value = ''; jobSeen = null; };
+// Jobs on the ShopBot and the Library open as a list over the page.
+function pop(which) {
+  $('poptitle').textContent = which === 'lib' ? 'Library' : 'Jobs on the ShopBot';
+  $('popnote').textContent = which === 'lib' ? 'Cut jobs saved from SnorbCAM.' : 'Files already on the ShopBot laptop. Pick one to load it.';
+  $('joblist').hidden = which !== 'jobs'; $('lib').hidden = which !== 'lib';
+  $('pop').classList.add('on');
+}
+const popOff = () => $('pop').classList.remove('on');
+$('popclose').onclick = popOff; $('pop').addEventListener('click', e => { if (e.target === $('pop')) popOff(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') popOff(); });
+$('jobsbtn').onclick = () => { loadJobs(); pop('jobs'); };
+$('libbtn').onclick = () => { loadLib(); pop('lib'); };
 async function loadJobs() {
-  try { const j = await (await fetch(API + '/jobs')).json(); $('jobs').innerHTML = '<option value="">Jobs on the ShopBot PC</option>';
-    for (const f of j.jobs) { const o = document.createElement('option'); o.value = f.name; o.textContent = f.name + '  (' + f.when + ')'; $('jobs').appendChild(o); } } catch (e) { }
+  const host = $('joblist');
+  try {
+    const j = await (await fetch(API + '/jobs')).json(); host.innerHTML = '';
+    for (const f of j.jobs) {
+      const b = document.createElement('button'); b.className = 'job'; b.textContent = f.name; const sm = document.createElement('small'); sm.textContent = f.when; b.appendChild(sm);
+      b.onclick = async () => { popOff(); await post(API + '/open?name=' + encodeURIComponent(f.name)); jobSeen = null; };
+      host.appendChild(b);
+    }
+    if (!j.jobs.length) host.textContent = 'No jobs on the ShopBot laptop yet. Use Send a file.';
+  } catch (e) { host.textContent = 'The list could not be read from the ShopBot laptop.'; }
 }
 async function loadJob() {
   try {
@@ -691,10 +743,9 @@ async function tick() {
     $('start').disabled = !job || !s.sb3 || active || s.pending || !s.local || !!s.queued || !!s.task || (s.plan && ['starting', 'cutting', 'moving', 'waiting'].includes(s.plan.state));
     const idle = s.sb3 && !active && !s.pending;
     const idle2 = idle && !s.queued && !s.task;
-    document.querySelectorAll('#ctl button').forEach(b => b.disabled = !idle2 || !s.local || (b.dataset.need === 'mref' && !s.mref));
-    $('gomachine').disabled = $('saveplace').disabled = !idle2 || !s.local || !s.mref; $('goproject').disabled = !idle2 || !s.local || !(s.zeroIs === 'project' || (s.mref && s.proj));
-    $('cutfrom').disabled = !idle2 || !s.local || !s.mref; $('cutfrom').options[1].disabled = !s.proj;
-    $('lockstate').textContent = s.local ? 'You are at the ShopBot laptop: full control.' : 'Away from the machine: watch, Pause and Stop only. Start, Resume, moves and the router work on the ShopBot laptop.';
+    $('ron').classList.toggle('on', !!(s.outputs & 1));
+    $('lockstate').hidden = !!s.local; if (!s.local) $('lockstate').textContent = 'Away from the machine: watch, Pause and Stop only.';
+    ctlLock();
     renderPrompts(s.dialogs || []); renderZero(s); renderHomes(s); renderPlan(s); renderIO(s);
     if (job && job.total > 0 && (active || finished || prog.i > 0)) {
       const dn = finished ? job.total : doneTime(), frac = dn / job.total;
@@ -704,11 +755,19 @@ async function tick() {
       document.title = (active ? Math.round(frac * 100) + '% ' : '') + 'SnorbCut';
     } else { $('bar').style.width = '0'; $('pct').textContent = '-'; $('tel').textContent = active ? fmt(activeMs / 1000) : '-'; $('trem').textContent = job ? fmt(job.total) : '-'; document.title = 'SnorbCut'; }
   } catch (e) {
-    if (++fails > 3) { st = null; badge(false); $('state').textContent = 'ShopBot not reachable'; $('file').textContent = EMB ? 'Is the ShopBot laptop on, with SnorbCut running?' : ''; $('dot').className = 'dot off'; document.querySelectorAll('.main3 button, #start, #ctl button').forEach(b => b.disabled = true); }
+    if (++fails > 3) { st = null; badge(false); $('state').textContent = 'ShopBot not reachable'; $('file').textContent = EMB ? 'Is the ShopBot laptop on, with SnorbCut running?' : ''; $('dot').className = 'dot off'; document.querySelectorAll('.main4 button, #ctl button').forEach(b => { if (!b.closest('.seg')) b.disabled = true; }); }
   }
   if (!hiddenNow()) { if (tab === '3d' && last && disp && !animId) animId = requestAnimationFrame(animate); else { if (tab === '3d' && last && !disp) disp = { x: last.x, y: last.y, z: last.z }; draw(); } }
 }
 let wasActive = false, seenIdle = false;
+// The move, zero and router controls work only at the laptop, with SB3 idle. Step and Speed are only choices, so they stay live.
+function ctlLock() {
+  const s = st; if (!s) return;
+  const idle2 = s.sb3 && !(s.running || s.paused) && !s.pending && !s.queued && !s.task, can = idle2 && s.local;
+  document.querySelectorAll('#ctl button').forEach(b => { if (!b.closest('.seg')) b.disabled = !can || (b.dataset.need === 'mref' && !s.mref); });
+  $('gomachine').disabled = $('saveplace').disabled = !can || !s.mref; $('goproject').disabled = !can || !(s.zeroIs === 'project' || (s.mref && s.proj));
+  $('cutfrom').disabled = !can || !s.mref; $('cutfrom').options[1].disabled = !s.proj;
+}
 
 // settings
 for (const [id, k] of [['sw', 'bedW'], ['sh', 'bedH'], ['sb', 'bit'], ['sr', 'rapid'], ['ss', 'safe']]) {
@@ -716,17 +775,16 @@ for (const [id, k] of [['sw', 'bedW'], ['sh', 'bedH'], ['sb', 'bit'], ['sr', 'ra
   $(id).onchange = () => { const v = +$(id).value; if (v > 0) { S[k] = v; store.set(k, v); if (k === 'rapid') jobSeen = null; v2.auto = v2.auto || 'bed'; draw(); } };
 }
 $('chime').checked = S.chime; $('chime').onchange = () => { S.chime = $('chime').checked; store.set('chime', S.chime ? '1' : '0'); };
-loadJobs();
 
 // ---------- the SnorbCut library: cut jobs saved from SnorbCAM, kept by the copy of SnorbStudio showing this page ----------
 // Only inside SnorbStudio (the laptop's own page has no Pi to ask).
 const LIB = '/studio-api/cam';
 async function loadLib() {
   if (!EMB) return;
-  $('libbox').hidden = false;
+  $('libbtn').hidden = false;
   const host = $('lib'); let items;
   try { items = (await (await fetch(LIB)).json()).cam || []; } catch (e) { host.textContent = 'The library could not be read from SnorbStudio.'; return; }
-  host.innerHTML = ''; host.className = 'lib';
+  host.innerHTML = ''; host.className = 'list lib';
   if (!items.length) { host.textContent = 'Nothing saved yet. In SnorbCAM, press Save or Send to SnorbCut.'; return; }
   const btn = (label, cls, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = label; b.onclick = fn; return b; };
   for (const it of items) {
@@ -739,7 +797,7 @@ async function loadLib() {
       const j = await get(); if (!j) return;
       if (!j.plan) { say(it.name + ' has no cuts worked out in it. Open it in SnorbCAM and press Save, then load it here.'); return; }
       const r = await post(API + '/plan?name=' + encodeURIComponent(it.name), j.plan);
-      if (r && r.ok) { jobSeen = null; loadJobs(); }
+      if (r && r.ok) { jobSeen = null; popOff(); }
     }));
     row.appendChild(btn('Open in SnorbCAM', 'ghost', async () => {
       if (!await ask('Open ' + it.name + ' in SnorbCAM? It replaces what is open there now; changes there that were not saved are lost.', { ok: 'Open' })) return;
@@ -761,7 +819,7 @@ if (navigator.wakeLock) { const lock = () => navigator.wakeLock.request('screen'
 // Polls fast while you are looking, slowly while the tab is in the background; wakes at once when shown again.
 let loopTimer = 0, ticking = false;
 async function loop() { clearTimeout(loopTimer); if (ticking) return; ticking = true; try { await tick(); } finally { ticking = false; } loopTimer = setTimeout(loop, hiddenNow() ? 3000 : fails > 3 ? 2000 : 170); }
-window.wake = () => { draw(); loop(); loadLib(); };
+window.wake = () => { draw(); loop(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) window.wake(); });
 loop();
 </script>
