@@ -1,7 +1,7 @@
 // SnorbBurn: the design on the bed, the engraver's own coordinates, and the G-code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_MACHINE, GUIDE, expand, instanceObjs, layerOf, mainLayer, templateBox, templatesIn, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './build/burn/model.mjs';
+import { shownEngravers, DEFAULT_MACHINE, GUIDE, expand, instanceObjs, layerOf, mainLayer, templateBox, templatesIn, box, buildJob, clock, corners, dots, fits, fromMachine, fromOutlines, hit, newDesign, newLayer, outlines, place, readDesign, refPoint, spread, toMachine, unitsOf, unplace } from './build/burn/model.mjs';
 
 const M = { ...DEFAULT_MACHINE, name: 'Test', width: 300, height: 200, maxS: 1000, maxFeed: 6000 };
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -200,4 +200,13 @@ test('a placed template: its objects land where the copy is, turned with it; the
   near(expand(sheet, { Tag: t }).objs.find((o) => o.id === 'i1~logo').x, 210);
   assert.equal(expand(newDesign(), {}).objs.length, 0);
   assert.equal(instanceObjs(sheet.objs[0], newDesign(), 'x').length, 0);
+});
+
+test('Settings can hide engravers in one browser, but never the one on this computer and never all of them', () => {
+  const a = { id: 'a', name: 'A' }, b = { id: 'b', name: 'B', here: true }, c = { id: 'c', name: 'C' };
+  assert.deepEqual(shownEngravers([a, b, c], []), [a, b, c]);
+  assert.deepEqual(shownEngravers([a, b, c], ['a', 'c']), [b]);          // an engraver's own computer showing just its own
+  assert.deepEqual(shownEngravers([a, b, c], ['b']), [a, b, c]);         // its own engraver cannot be hidden
+  assert.deepEqual(shownEngravers([a, c], ['a', 'c']), [a, c]);          // away from any engraver: hiding all shows all
+  assert.deepEqual(shownEngravers([a, c], ['a', 'gone']), [c]);
 });

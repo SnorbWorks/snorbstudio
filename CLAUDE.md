@@ -309,6 +309,13 @@ run on Windows or a real laser.**
   seconds and watches the engravers that are not picked too, so all of them
   can be seen, paused and stopped from one place. The Pi has none of this:
   there the page just shows "No engraver".
+- **Lasers shown on this computer** (owner, 2026-12-11): Settings (the gear)
+  lists the engravers with a tick each when there are two or more. Unlike the
+  apps, the choice is kept **in the browser** (localStorage `studio.burn.hidden`,
+  ids), so each engraver's computer can show just its own. A hidden engraver
+  leaves the picker, the "other engravers" panel and the Machine list in that
+  browser only. The engraver on this computer can't be hidden and the list is
+  never emptied (`shownEngravers` in `model.ts`, tested).
 - **Page** (`design/src/burn/`: `model.ts` pure and tested, `raster.ts` canvas
   scanning, `machine.ts` picker / controls / Machine tab, `ui.ts` the rest;
   built to `web/design/burn.js`). SnorbCAD's layout: toolbox (Select,

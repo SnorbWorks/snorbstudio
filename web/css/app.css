@@ -367,4 +367,6 @@ html[data-host="office"] .gear { margin-left: auto; }
 .gear:hover { color: var(--text); }
 .set-app { display: flex; align-items: flex-start; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--line); cursor: pointer; }
 .set-app input { margin-top: 3px; }
+.set-lasers { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.set-lasers-h { margin: 0 0 4px; }
 .set-app span b { display: block; }

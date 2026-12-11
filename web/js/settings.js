@@ -1,6 +1,8 @@
 // Settings (the gear in the top bar): which Snorb apps show on this copy of SnorbStudio.
 // The choice is kept by the computer that serves SnorbStudio (/studio-api/settings), so
 // everyone who opens this copy sees the same apps; another copy keeps its own choice.
+// Which laser engravers show is different: that is kept in the browser (localStorage
+// `studio.burn.hidden`), so each engraver's own computer can show just its own.
 
 import { $, $$, el, toast, confirmBox } from './ui.js';
 
@@ -87,17 +89,45 @@ export function initSettings(app, office, appOf, lastPageOf) {
   }
   if (office) setTimeout(() => updAsk('').catch(() => {}), 40000);     // after the copy's own look at start-up: mark the gear
 
+  // ---- which laser engravers show in this browser (SnorbBurn reads the same key and listens for the event)
+  const BURN_HIDDEN = 'studio.burn.hidden';
+  const getJ = async (url) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 3000); try { const r = await fetch(url, { signal: c.signal }); return r.ok ? await r.json() : null; } catch (e) { return null; } finally { clearTimeout(t); } };
+  async function lasersBox() {
+    if (!list.some((a) => a.id === 'burn')) return null;
+    const [ms, here] = await Promise.all([getJ('/burn-api/machines'), getJ('/burn-api/here')]);
+    const mine = here && here.here ? String(here.id) : '';
+    const all = ms && Array.isArray(ms.machines) ? ms.machines.map((m) => ({ id: String(m.id), name: String(m.name || m.id) })) : [];
+    if (mine && !all.some((m) => m.id === mine)) all.unshift({ id: mine, name: String(here.name || 'This engraver') });
+    if (all.length < 2) return null;
+    let hidden = []; try { hidden = JSON.parse(localStorage.getItem(BURN_HIDDEN) || '[]') || []; } catch (e) { hidden = []; }
+    const rows = all.map((m) => el('label', { class: 'set-app' },
+      el('input', { type: 'checkbox', 'data-laser': m.id, checked: m.id === mine || !hidden.includes(m.id), disabled: m.id === mine }),
+      el('span', {}, el('b', {}, m.name), el('span', { class: 'muted small' }, m.id === mine ? 'The laser on this computer: always shown here' : 'Show this laser in SnorbBurn on this computer'))));
+    const box = el('div', { class: 'set-lasers' }, el('p', { class: 'set-lasers-h' }, el('b', {}, 'Lasers shown on this computer')),
+      el('p', { class: 'small muted' }, 'Unlike the apps above, this choice is kept in this browser only. Each laser\u2019s computer can show just its own laser, and switching one off here changes nothing anywhere else.'), ...rows);
+    box.save = () => {
+      const off = rows.map((r) => r.querySelector('input')).filter((i) => !i.checked && !i.disabled).map((i) => i.dataset.laser);
+      if (!mine && off.length === all.length) { toast('Keep at least one laser showing. The lasers were left as they were.', 'err'); return; }
+      const keep = hidden.filter((id) => !all.some((m) => m.id === id));   // lasers that are not on the list right now stay as they were
+      try { localStorage.setItem(BURN_HIDDEN, JSON.stringify([...keep, ...off])); } catch (e) { /* ignore */ }
+      window.dispatchEvent(new Event('studio-burn-shown'));
+    };
+    return box;
+  }
+
   async function open() {
+    const lasers = await lasersBox();
     const boxes = list.map((a) => el('label', { class: 'set-app' },
       el('input', { type: 'checkbox', 'data-app': a.id, checked: shown(a.id) }),
       el('span', {}, el('b', {}, a.name), el('span', { class: 'muted small' }, a.what))));
     const body = el('div', {},
       el('p', { class: 'small muted' }, 'Choose which apps show in the bar on this copy of SnorbStudio. Nothing is deleted: an app you switch off keeps its saved work and comes back when you switch it on.'),
-      ...boxes, office ? updateBox() : null);
+      ...boxes, lasers, office ? updateBox() : null);
     if (!await confirmBox('Settings', body, 'Save')) return;
     const apps = {};
     for (const b of boxes) { const i = b.querySelector('input'); apps[i.dataset.app] = i.checked; }
     if (!Object.values(apps).some(Boolean)) { toast('Keep at least one app switched on.', 'err'); return; }
+    if (lasers) lasers.save();
     try {
       const r = await fetch('/studio-api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apps }) });
       if (!r.ok) throw new Error(`the server answered ${r.status}`);

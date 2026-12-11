@@ -6,7 +6,7 @@
 // laser or save settings. From anywhere else requests go through SnorbStudio (/burn-api/m/<id>/),
 // and the bridge allows watching, Pause, Stop and sending a job. The bridge decides; this only
 // greys out what it knows will be refused.
-import { DEFAULT_MACHINE, Machine, P2, clock, fmt, fromMachine } from './model.js';
+import { DEFAULT_MACHINE, Machine, P2, clock, fmt, fromMachine, shownEngravers } from './model.js';
 
 export interface Entry { id: string; name: string; color: string; address?: string; online?: boolean; here?: boolean }
 export interface Status {
@@ -18,6 +18,8 @@ export interface Status {
 type Reply = { ok: boolean; message?: string; [k: string]: unknown };
 
 const PICKED = 'studio.burn.machine';
+const HIDDEN = 'studio.burn.hidden';   // ids of engravers this browser does not show (Settings, the gear)
+const hiddenIds = (): string[] => { try { const v = JSON.parse(localStorage.getItem(HIDDEN) || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
 const h = (tag: string, attrs: Record<string, unknown> = {}, ...kids: (Node | string | null | false)[]) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -46,6 +48,7 @@ export class Engravers {
   private wasRunning = false;
   private fresh = true;       // no status seen yet for this engraver: a burn already under way does not pull the page into Monitor
   private busy = false;
+  hiddenCount = 0;                     // engravers on the list that Settings hides in this browser
   others = new Map<string, Status | null>();   // the engravers not picked: watched too, more slowly
   private pressing = false;                     // a button in the controls is held down: do not rebuild under the finger
   private watched = new WeakSet<HTMLElement>();
@@ -91,6 +94,7 @@ export class Engravers {
     const hr = await this.ask('here', 'GET', undefined, '/burn-api/');
     this.here = hr.ok && hr.here ? { id: String(hr.id), name: String(hr.name), color: String(hr.color || '#d9a3d8'), here: true, online: true } : null;
     await this.refreshList();
+    window.addEventListener('studio-burn-shown', () => { this.refreshList(); });   // Settings changed which engravers show here
     this.timer = window.setInterval(() => this.tick(), 400);
     window.setInterval(() => this.watchOthers(), 2000);
     // an engraver whose bridge has just been started lists itself with SnorbStudio: show it without a reload
@@ -107,6 +111,9 @@ export class Engravers {
       const mine = list.find((m) => m.id === this.here!.id);
       if (mine) { mine.here = true; mine.online = true; mine.name = this.here.name; mine.color = this.here.color; } else list.unshift(this.here);
     }
+    const all = list.length;
+    list.splice(0, all, ...shownEngravers(list, hiddenIds()));
+    this.hiddenCount = all - list.length;
     const key = (l: Entry[]) => l.map((m) => `${m.id}|${m.name}|${m.color}|${m.address}`).join(';');
     if (quiet && key(list) === key(this.list)) return;
     this.list = list;
@@ -427,6 +434,7 @@ export class Engravers {
       list.append(row);
     }
     if (!this.list.length) list.append(h('p', { class: 'ds-note' }, 'None yet. Start the SnorbBurn bridge on the engraver’s computer; its window shows the address to type here.'));
+    if (this.hiddenCount) list.append(h('p', { class: 'ds-note' }, `${this.hiddenCount} more engraver${this.hiddenCount > 1 ? 's are' : ' is'} hidden on this computer. Settings (the gear) brings ${this.hiddenCount > 1 ? 'them' : 'it'} back.`));
     host.append(list);
     const addr = h('input', { class: 'bn-addr', placeholder: 'computer name or address', spellcheck: 'false' }) as HTMLInputElement;
     const add = async () => {

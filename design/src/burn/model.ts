@@ -71,6 +71,13 @@ export const LAYER_COLORS = ['#1f1f1f', '#2f6fde', '#d6392e', '#2e9a4f', '#c9861
 let seq = 0;
 export const newId = (p = 'o') => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+/** The engravers to show in this browser: Settings can hide some here (kept per browser, so each engraver's computer can
+ *  show just its own). The engraver attached to this computer always shows, and the list is never emptied. */
+export function shownEngravers<T extends { id: string; here?: boolean }>(list: T[], hidden: string[]): T[] {
+  const out = list.filter((m) => m.here || !hidden.includes(m.id));
+  return out.length ? out : list;
+}
+
 export function newLayer(n: number, mode: Mode = 'line'): Layer {
   return { id: newId('l'), name: `Layer ${n + 1}`, color: LAYER_COLORS[n % LAYER_COLORS.length], mode,
     power: mode === 'line' ? 80 : 60, speed: mode === 'line' ? 600 : 3000, passes: 1, interval: 0.1, shade: 'dots', on: true };
