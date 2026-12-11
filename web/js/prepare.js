@@ -37,7 +37,7 @@ export function initPrepare(theApp) {
   refreshForecast();
   app.onPage((p) => { viewer.active = p === 'prepare'; if (viewer.active) viewer.resize(); });
   mr.on('status', followPrint);
-  return { addFiles, loadFromLibrary, previewFile };
+  return { addFiles, loadFromLibrary, previewFile, sendFromDesign };
 }
 
 const models = () => viewer.models.children;
@@ -144,8 +144,11 @@ async function restorePlate() {
     try {
       const r = await fetch(`/studio-api/models/${encodeURIComponent(item.lib)}`);
       if (!r.ok) continue;
+      // a part sent here from SnorbCAD while another printer was picked has no place yet: put it down like a new part
+      const fresh = !Array.isArray(item.p);
       await addFiles([{ name: item.lib, buffer: await r.arrayBuffer() }],
-        { saveToLibrary: false, fromLibrary: true, restore: item });
+        { saveToLibrary: false, fromLibrary: true, restore: fresh ? null : item });
+      if (fresh) $('#auto-orient')?.click();
     } catch (e) { /* skip missing */ }
   }
   select(null);
@@ -550,6 +553,43 @@ async function syncSetup() {
       else { const mine = JSON.parse(localStorage.getItem(key) || 'null'); if (mine && part === 'edits') fil.saveSetup(part, mine); }
     } catch (e) { /* ignore */ }
   }
+}
+
+// SnorbCAD's "Send to Prepare". With two printers it asks which one first. The picked printer: straight onto
+// the plate. Another printer: the part goes into the library and onto that printer's plate, then SnorbPrint
+// switches to it (a reload; SnorbCAD keeps its open parts). Returns false when the owner backed out.
+async function sendFromDesign(file) {
+  const list = await printerList();
+  let to = null;
+  if (list.length >= 2) {
+    const rows = list.map((p) => el('label', { class: 'set-app' },
+      el('input', { type: 'radio', name: 'send-printer', value: String(p.id), checked: String(p.id) === mr.printerId }),
+      el('span', {}, el('b', {}, p.name), el('span', { class: 'muted small' }, String(p.id) === mr.printerId ? 'The printer picked now' : 'Switches SnorbPrint to this printer'))));
+    if (!await confirmBox('Send to which printer?', el('div', {}, el('p', { class: 'small muted' }, `${file.name} goes onto that printer's plate in Prepare, with that printer's own filament and settings.`), ...rows), 'Send')) return false;
+    const id = rows.map((r) => r.querySelector('input')).find((i) => i.checked)?.value;
+    to = list.find((p) => String(p.id) === id) || null;
+  }
+  if (!to || String(to.id) === mr.printerId) {
+    app.show('prepare');
+    await addFiles([file]);
+    $('#auto-orient')?.click();      // pick how it sits on the bed; it can be changed here
+    return true;
+  }
+  try {
+    const r = await fetch(`/studio-api/models/${encodeURIComponent(file.name)}`, { method: 'PUT', body: file.buffer });
+    const j = await r.json();
+    if (!r.ok || !j.name) throw new Error(j.error || 'the library did not take it');
+    const key = printerKeyFor(to.id, 'studio.plate');
+    let plate = []; try { plate = JSON.parse(localStorage.getItem(key) || '[]'); } catch (e) { plate = []; }
+    if (!Array.isArray(plate)) plate = [];
+    plate.push({ lib: j.name });
+    localStorage.setItem(key, JSON.stringify(plate));
+    localStorage.setItem(PRINTER_KEY, JSON.stringify({ id: String(to.id), prefix: to.prefix || '' }));
+    localStorage.setItem('studio.page', 'prepare');
+  } catch (e) { toast(`Could not send it to ${to.name}: ${e.message}`, 'err', 8000); return false; }
+  location.hash = '#prepare';
+  location.reload();
+  return true;
 }
 
 // With two printers: the Slice button says which one it slices for, and the plate can be handed to the other.

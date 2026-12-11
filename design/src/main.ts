@@ -26,7 +26,7 @@ import { openNewPartDialog, lastNewPart, type NewPart } from './newpartdialog.js
 import { takesFit, fitPlate, bodyShape, BODY_NAMES, sketchLoops } from './model.js';
 
 interface Studio {
-  prepare: { addFiles(files: { name: string; buffer: ArrayBuffer }[]): Promise<void> };
+  prepare: { addFiles(files: { name: string; buffer: ArrayBuffer }[]): Promise<void>; sendFromDesign?(file: { name: string; buffer: ArrayBuffer }): Promise<boolean> };
   show(page: string): void;
   sendToCam?(project: unknown, name: string): Promise<void>;
   onPage(fn: (p: string) => void): void;
@@ -1289,6 +1289,8 @@ export function mount(root: HTMLElement, studio: Studio) {
     b.disabled = true;
     try {
       const buf = await getSTL();
+      // with two printers Prepare asks which one, and puts the part on that printer's plate
+      if (studio.prepare.sendFromDesign) { await studio.prepare.sendFromDesign({ name: fileName(), buffer: buf }); return; }
       studio.show('prepare');
       await studio.prepare.addFiles([{ name: fileName(), buffer: buf }]);
       // pick how it sits on the bed; Prepare shows it and can be changed there

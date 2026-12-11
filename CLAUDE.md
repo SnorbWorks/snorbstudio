@@ -149,6 +149,11 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   - Prepare: the Slice button reads "Slice for <name>" in the printer's colour,
     and "Send plate to <other>" copies the library parts and their layout to
     the other printer's plate and switches to it.
+  - SnorbCAD's **Send to Prepare** asks which printer when there are two
+    (`sendFromDesign` in `prepare.js`). The picked one: straight onto the
+    plate. The other: the part is saved to the library, added to that
+    printer's plate (an item with no place yet, `{lib}`), and the page
+    switches to it with a reload; SnorbCAD keeps its open parts.
   - Tests: `python3 server/test_printers.py`.
 - Not per printer yet: filament squish defaults and the model library are
   shared; SnorbCAD's "Use calibrated" hole fit reads printer 1's calibration.
