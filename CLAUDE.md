@@ -63,7 +63,8 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   `sh deploy/push.sh` also pokes the Pi to check right away.
 - **Owner rule: no periodic update checks.** The Pi checks once per start-up
   (after its services settle), when someone presses **Check now**
-  (Maintenance > Software updates), or when `push.sh` pokes it. From another
+  (Settings, the gear > Software updates; owner, 2026-12-11: the same place as
+  on the office copy, no longer under Maintenance), or when `push.sh` pokes it. From another
   network the poke can't reach the Pi: tell the owner to press Check now.
 - It installs only when the printer is idle (not printing, heaters off, not
   slicing), via `deploy/install.sh`, which rolls back if SnorbStudio or

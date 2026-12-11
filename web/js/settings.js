@@ -1,10 +1,13 @@
 // Settings (the gear in the top bar): which Snorb apps show on this copy of SnorbStudio.
 // The choice is kept by the computer that serves SnorbStudio (/studio-api/settings), so
 // everyone who opens this copy sees the same apps; another copy keeps its own choice.
+// Software updates are here too, on every copy (the office copy's own, or the printer Pi's:
+// server/updater.py, which installs only while the printers are idle).
 // Which laser engravers show is different: that is kept in the browser (localStorage
 // `studio.burn.hidden`), so each engraver's own computer can show just its own.
 
-import { $, $$, el, toast, confirmBox } from './ui.js';
+import { $, $$, el, toast, confirmBox, attempt, fmtDate } from './ui.js';
+import { mr } from './moonraker.js';
 
 // `startsOn: 'office'` = a new app that starts switched off, except on the office copy
 // (owner rule for SnorbBurn and anything else the printer's Pi has no use for).
@@ -39,7 +42,7 @@ export function initSettings(app, office, appOf, lastPageOf) {
     apply();
   }
 
-  // ---- software updates (the office copy; the printer's Pi has its own card under Maintenance)
+  // ---- software updates on the office copy (the printer's Pi has its own flavour, below)
   let upd = null;
   const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const mark = () => $('#settings-btn').classList.toggle('has-update', !!(upd && upd.behind));
@@ -89,6 +92,104 @@ export function initSettings(app, office, appOf, lastPageOf) {
   }
   if (office) setTimeout(() => updAsk('').catch(() => {}), 40000);     // after the copy's own look at start-up: mark the gear
 
+  // ---- software updates on the printer's Pi (server/updater.py): it checks once per start-up, after the
+  // services settle, and installs when the printers are idle. The gear wears a dot while one is waiting.
+  let pu = null, piBody = null, following = false, loadedSha = null;
+  const isoDate = (s) => fmtDate(Date.parse(s) / 1000);
+  async function piAsk(path, body) {
+    const r = await fetch(`/studio-api/update${path}`, {
+      method: path ? 'POST' : 'GET',
+      ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Failed');
+    pu = j;
+    piRender();
+    return j;
+  }
+  // The page's own code is whatever was installed when it loaded; after an
+  // update, offer a reload (not automatic: it would drop models on the plate).
+  function checkPageVersion(u) {
+    const sha = u?.version?.sha;
+    if (!sha) return;
+    if (!loadedSha) loadedSha = sha;
+    if (sha === loadedSha) return;
+    $('#ub-msg').textContent = ` – reload to use the new version (${u.version.subject}).`;
+    $('#update-banner').classList.remove('hidden');
+  }
+  // SnorbStudio restarts mid-install, so keep asking (failures included)
+  // until it answers as not installing - for up to 3 minutes.
+  async function followInstall() {
+    if (following) return;
+    following = true;
+    for (let i = 0; i < 60; i++) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try { if (!(await piAsk('')).installing) break; } catch (e) { /* restarting */ }
+    }
+    following = false;
+  }
+  async function installUpdate() {
+    if (mr.busy) return toast('Not while a print is running.', 'err');
+    // this takes over the Settings box, which closes with it
+    if (!await confirmBox('Install the update?', 'SnorbStudio restarts (about 10 seconds). If the update changes the printer macros, Klipper restarts too. If anything fails to start, it goes back to the current version by itself.', 'Install')) return;
+    attempt(() => piAsk('/install'), 'Installing…');
+  }
+  function piRender() {
+    const u = pu;
+    checkPageVersion(u);
+    $('#settings-btn').classList.toggle('has-update', !!(u && u.behind && !u.installing));
+    if (u && u.installing) followInstall();
+    const box = piBody;
+    if (!box || !box.isConnected) return;
+    if (!u) return box.replaceChildren(el('p', { class: 'muted' }, 'Could not ask the Pi about updates.'));
+    if (!u.git) {
+      return box.replaceChildren(el('p', { class: 'muted' },
+        'This copy was installed by hand, so it can\'t update itself. Re-install it from GitHub once to turn updates on.'));
+    }
+    const v = u.version || {};
+    const rows = [el('p', {}, 'Installed: ', el('b', {}, v.subject || '?'),
+      el('span', { class: 'muted' }, ` (${v.sha || '?'}${v.date ? ', ' + isoDate(v.date) : ''})`))];
+    if (u.installing) {
+      rows.push(el('p', { class: 'upd-note' }, 'Installing the update… SnorbStudio restarts by itself, then this page reconnects.'));
+    } else if (u.behind) {
+      rows.push(el('p', { class: 'upd-note' }, `${u.behind} update${u.behind > 1 ? 's' : ''} ready:`),
+        el('ul', { class: 'upd-list' }, ...u.commits.map((c) =>
+          el('li', {}, c.subject, el('span', { class: 'muted' }, ` – ${isoDate(c.date)}`)))),
+        el('p', { class: 'muted' }, u.auto
+          ? 'It installs by itself the next time the printer is idle (not printing, heaters off). Or:'
+          : 'Automatic updates are off.'),
+        el('button', { class: 'btn sm primary', type: 'button', onclick: installUpdate }, 'Install now'));
+    } else {
+      rows.push(el('p', { class: 'muted' }, u.checked
+        ? `Up to date – last checked ${fmtDate(u.checked)}.`
+        : u.startup === 'checking' ? 'Checking for updates…'
+          : 'Checks for updates once the printer services have started up.'));
+    }
+    if (u.error) rows.push(el('p', { class: 'upd-err' }, u.error));
+    const l = u.last;
+    if (l && l.result !== 'ok') rows.push(el('p', { class: 'upd-err' }, l.message));
+    else if (l) rows.push(el('p', { class: 'muted' }, `Last update installed ${isoDate(l.time)}.`));
+    const auto = el('input', { type: 'checkbox', checked: u.auto, onchange: () =>
+      attempt(() => piAsk('/auto', { auto: auto.checked }), auto.checked ? 'Automatic updates on' : 'Automatic updates off') });
+    rows.push(el('label', { class: 'chk' }, auto, ' Install updates automatically when the printer is idle'));
+    if (u.repo) rows.push(el('p', { class: 'muted' }, 'From ', el('a', { href: u.repo.replace(/\.git$/, ''), target: '_blank' }, u.repo.replace(/^https:\/\/github.com\//, '').replace(/\.git$/, ''))));
+    box.replaceChildren(...rows);
+  }
+  function piUpdateBox() {
+    piBody = el('div', { class: 'small' }, 'Looking…');
+    const check = el('button', { class: 'btn sm ghost', type: 'button', onclick: () =>
+      attempt(async () => { await piAsk('/check'); if (pu.error) throw new Error(pu.error); }, null) }, 'Check now');
+    const box = el('div', { class: 'set-upd' }, el('div', { class: 'set-upd-h' }, el('b', {}, 'Software updates'), check),
+      el('p', { class: 'small muted' }, 'This Pi follows SnorbStudio on GitHub. It looks once each time it starts up, and when you press Check now.'), piBody);
+    piAsk('').catch(() => { pu = null; }).then(piRender);
+    return box;
+  }
+  if (!office) {
+    $('#ub-reload').onclick = () => location.reload();
+    const poll = () => piAsk('').catch(() => {});
+    poll();
+    setInterval(poll, 5 * 60 * 1000);
+  }
+
   // ---- which laser engravers show in this browser (SnorbBurn reads the same key and listens for the event)
   const BURN_HIDDEN = 'studio.burn.hidden';
   const getJ = async (url) => { const c = new AbortController(), t = setTimeout(() => c.abort(), 3000); try { const r = await fetch(url, { signal: c.signal }); return r.ok ? await r.json() : null; } catch (e) { return null; } finally { clearTimeout(t); } };
@@ -122,7 +223,7 @@ export function initSettings(app, office, appOf, lastPageOf) {
       el('span', {}, el('b', {}, a.name), el('span', { class: 'muted small' }, a.what))));
     const body = el('div', {},
       el('p', { class: 'small muted' }, 'Choose which apps show in the bar on this copy of SnorbStudio. Nothing is deleted: an app you switch off keeps its saved work and comes back when you switch it on.'),
-      ...boxes, lasers, office ? updateBox() : null);
+      ...boxes, lasers, office ? updateBox() : piUpdateBox());
     if (!await confirmBox('Settings', body, 'Save')) return;
     const apps = {};
     for (const b of boxes) { const i = b.querySelector('input'); apps[i.dataset.app] = i.checked; }
