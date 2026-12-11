@@ -126,7 +126,32 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   variables file; the updater waits until **every** printer is idle.
 - Printer 2 is a stock Ender 3 (V4.2.2), no probe yet: Z homes on the switch.
   Its config is mirrored in the ender3-pi repo (`printer2/`).
-- Not per printer yet: size calibration and filament squish defaults are shared.
+- **Each printer has its own space** (owner, 2026-12-11; "really have their own
+  spaces", e.g. one normally prints PETG and the other PLA):
+  - **On the Pi, per printer** (`~/printer_data/studio_printer_settings.json`,
+    `GET/PUT /studio-api/printer-settings/<id>`, PUT merges): `feed`, the last
+    `print` settings (quality, filament, supports...) and the filament `edits`.
+    The Prepare page loads them at start (the Pi's copy replaces the browser's)
+    and sends changes back, so every device sees the same.
+  - **Filament feed** (Maintenance > Printer): `direct` or `bowden` (tube).
+    A tube printer slices with `BOWDEN_RETRACT` (5 mm, PETG 5.5, TPU 2) instead
+    of the presets' short direct-drive retraction; a retraction typed on the
+    Prepare page still wins. Every printer starts as `direct`: **the owner sets
+    printer 2 to Tube by hand if it still feeds through a tube.**
+  - **Size calibration** is per printer (`size_calibration.printer-<id>.json`;
+    `?printer=` on the calibration calls). A printer with none for a filament
+    borrows printer 1's (`"borrowed": true`) until it is measured.
+  - **In the browser, per printer** (`printerKey()` in `moonraker.js`; printer 1
+    keeps the plain keys, others get `.printer-<id>`): the plate
+    (`studio.plate`) and bed-knob rates (`studio.knobs`), both starting empty.
+    Another printer's settings start once as a copy of printer 1's, minus
+    retraction edits (those belong to the machine).
+  - Prepare: the Slice button reads "Slice for <name>" in the printer's colour,
+    and "Send plate to <other>" copies the library parts and their layout to
+    the other printer's plate and switches to it.
+  - Tests: `python3 server/test_printers.py`.
+- Not per printer yet: filament squish defaults and the model library are
+  shared; SnorbCAD's "Use calibrated" hole fit reads printer 1's calibration.
 - **Slicing never starves a print** (`server/slicelimit.py`, since 2026-12-08, after a
   62 MB slice stopped printer 1 with "Timer too close"): while any printer prints, the
   slicer runs on 2 cores at nice 19 / idle I/O, a brake SIGSTOPs it when a printing

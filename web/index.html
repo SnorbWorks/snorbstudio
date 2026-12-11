@@ -121,6 +121,7 @@
         <button class="btn ghost" id="from-library">From library</button>
         <button class="btn ghost danger" id="clear-plate" title="Remove everything from the bed">Clear</button>
       </div>
+      <div class="row hidden" id="send-plate-row"></div>
       <input type="file" id="file-input" accept=".stl,.3mf,.obj" multiple hidden>
     </div>
 
@@ -422,6 +423,12 @@
         <button class="btn ghost" id="svc-restart">Restart Klipper service</button>
       </div>
       <p class="muted small">Use "Restart Klipper service" if the board restart doesn't bring it back (e.g. after a Z-guard stop).</p>
+      <div class="panel-h">Filament feed</div>
+      <label class="feed-pick"><select id="feed-pick">
+        <option value="direct">Direct drive: the motor sits on the print head</option>
+        <option value="bowden">Tube: the motor is on the frame and pushes through a long tube</option>
+      </select></label>
+      <p class="muted small" id="feed-note">How this printer pushes filament. It sets how far every filament is pulled back between moves (retraction) when slicing for this printer.</p>
       <div class="panel-h">Z crash guard</div>
       <div class="kv" id="zguard-kv"></div>
       <p class="muted small">The spare Z switch cuts all motion if it's pressed while the printer is homing or probing. It's set to click when the nozzle is ~0.8 mm above the bed.</p>

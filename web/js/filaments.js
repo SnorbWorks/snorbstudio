@@ -6,15 +6,49 @@
 // - lowers it.  PLA is the reference, so its squish is always 0 and its
 // tuning lives in the probe Z offset.
 
-import { mr } from './moonraker.js';
+import { mr, printerKey } from './moonraker.js';
 
-const SETTINGS_KEY = 'studio.printSettings';
+const SETTINGS_KEY = printerKey('studio.printSettings', true);
 let info = null;
 
 export async function loadInfo() {
-  if (!info) info = fetch('/studio-api/info').then((r) => r.json()).catch((e) => { info = null; throw e; });
+  if (!info) info = fetch(`/studio-api/info?printer=${encodeURIComponent(mr.printerId)}`).then((r) => r.json()).catch((e) => { info = null; throw e; });
   return info;
 }
+
+// This printer's own setup, kept on the Pi so every device sees the same: {feed, print, edits}
+// (see PRINTER_SETTINGS in server/studio_server.py). null when the Pi cannot be asked.
+let setup = null;
+const SETUP_URL = () => `/studio-api/printer-settings/${encodeURIComponent(mr.printerId)}`;
+export function printerSetup() {
+  if (!setup) setup = fetch(SETUP_URL(), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return setup;
+}
+const sent = {}; let waiting = {}, sendTimer = 0;
+/** Note what the Pi already holds for a part of the setup, so it is not sent straight back. */
+export function setupKnown(part, value) { sent[part] = JSON.stringify(value); }
+/** Keep a part of the setup ('print', 'edits' or 'feed') on the Pi. Sends only what changed, a moment later. */
+export function saveSetup(part, value) {
+  const text = JSON.stringify(value);
+  if (sent[part] === text) { delete waiting[part]; return Promise.resolve(true); }
+  waiting[part] = value;
+  clearTimeout(sendTimer);
+  return new Promise((done) => {
+    sendTimer = setTimeout(async () => {
+      const patch = waiting; waiting = {};
+      if (!Object.keys(patch).length) return done(true);
+      try {
+        const r = await fetch(SETUP_URL(), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
+        if (!r.ok) throw new Error(String(r.status));
+        for (const [k, v] of Object.entries(patch)) sent[k] = JSON.stringify(v);
+        const now = await r.json(); setup = Promise.resolve(now);
+        done(true);
+      } catch (e) { done(false); }
+    }, part === 'feed' ? 0 : 800);
+  });
+}
+/** The feed changed: filament presets (retraction) must be read again. */
+export function forgetInfo() { info = null; }
 
 export async function materials() {
   try { return (await loadInfo()).materials || {}; } catch (e) { return {}; }
@@ -50,7 +84,7 @@ export function activeFilament() {
 // Saved size calibrations ({material: {sx, sy, outside, hole_fit, date}}).
 let sizeCals = null;
 export async function sizeCal() {
-  if (!sizeCals) sizeCals = fetch('/studio-api/calibration/size').then((r) => r.json()).then((j) => j.saved || {}).catch(() => { sizeCals = null; return {}; });
+  if (!sizeCals) sizeCals = fetch(`/studio-api/calibration/size?printer=${encodeURIComponent(mr.printerId)}`).then((r) => r.json()).then((j) => j.saved || {}).catch(() => { sizeCals = null; return {}; });
   return sizeCals;
 }
 window.addEventListener('sizecal-changed', () => { sizeCals = null; });

@@ -7,6 +7,8 @@ only does what Moonraker can't: keep the original model files and slice.
 Listens on 127.0.0.1:8091; nginx exposes it as /studio-api/.
 
   GET    /studio-api/info                 slicer version, presets
+  GET    /studio-api/printer-settings/<id>   one printer's own setup (feed, last print
+  PUT    /studio-api/printer-settings/<id>   settings, filament edits); PUT merges
   GET    /studio-api/models               model library
   PUT    /studio-api/models/<name>        store a model (raw body); a name
                                            already used by a different model or
@@ -47,7 +49,7 @@ import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 import sizecal
 import slicelimit
@@ -110,6 +112,96 @@ def read_settings():
 
 # JSON stores: SnorbCAD parts, SnorbCAD footprints the owner saved, SnorbCAM jobs
 SIZE_CAL = sizecal.Store(os.path.join(HOME, "printer_data", "size_calibration.json"))
+
+
+def known_printer(printer_id):
+    """The id as a string if this Pi has that printer, else "1"."""
+    pid = str(printer_id or "1")
+    return pid if any(str(p["id"]) == pid for p in printers()) else "1"
+
+
+def size_cal(printer_id=None):
+    """A printer's own size calibrations.  Printer 1 keeps the first file;
+    another printer has its own beside it."""
+    pid = known_printer(printer_id)
+    if pid == "1":
+        return SIZE_CAL
+    return sizecal.Store(os.path.join(HOME, "printer_data",
+                                      "size_calibration.printer-%s.json" % re.sub(r"[^\w-]", "_", pid)))
+
+
+def size_cal_for(printer_id, material):
+    """The calibration a slice uses: the printer's own for this filament, or
+    printer 1's until this printer has been measured (most of the error is the
+    filament shrinking, which is the same on both)."""
+    return size_cal(printer_id).get(material) or SIZE_CAL.get(material)
+
+
+def size_cal_all(printer_id):
+    """Every filament's calibration as the pages show it; one borrowed from
+    printer 1 says so ("borrowed": true)."""
+    own = size_cal(printer_id).all()
+    if known_printer(printer_id) == "1":
+        return own
+    out = {k: dict(v, borrowed=True) for k, v in SIZE_CAL.all().items() if isinstance(v, dict)}
+    out.update(own)
+    return out
+
+
+# Each printer's own setup, kept on the Pi so every device sees the same:
+#   feed    how the filament is pushed: "direct" (motor on the head, short
+#           retraction) or "bowden" (motor on the frame, through a tube: long)
+#   print   what the Prepare page had chosen last (quality, filament, ...)
+#   edits   the owner's changes to filament presets on this printer
+PRINTER_SETTINGS = os.path.join(HOME, "printer_data", "studio_printer_settings.json")
+FEEDS = ("direct", "bowden")
+printer_settings_lock = threading.Lock()
+
+
+def all_printer_settings():
+    try:
+        with open(PRINTER_SETTINGS) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def printer_settings(printer_id=None):
+    got = all_printer_settings().get(known_printer(printer_id))
+    got = got if isinstance(got, dict) else {}
+    out = {"feed": got.get("feed") if got.get("feed") in FEEDS else "direct"}
+    for k in ("print", "edits"):
+        if isinstance(got.get(k), dict):
+            out[k] = got[k]
+    return out
+
+
+def save_printer_settings(printer_id, patch):
+    """Merge feed / print / edits into one printer's setup. Raises ValueError."""
+    pid = str(printer_id)
+    if known_printer(pid) != pid:
+        raise ValueError("unknown printer")
+    if not isinstance(patch, dict):
+        raise ValueError("bad settings")
+    with printer_settings_lock:
+        data = all_printer_settings()
+        cur = data.get(pid) if isinstance(data.get(pid), dict) else {}
+        if "feed" in patch:
+            if patch["feed"] not in FEEDS:
+                raise ValueError("unknown feed")
+            cur["feed"] = patch["feed"]
+        for k in ("print", "edits"):
+            if k in patch:
+                if not isinstance(patch[k], dict) or len(json.dumps(patch[k])) > 20000:
+                    raise ValueError("bad " + k)
+                cur[k] = patch[k]
+        data[pid] = cur
+        os.makedirs(os.path.dirname(PRINTER_SETTINGS), exist_ok=True)
+        with open(PRINTER_SETTINGS + ".part", "w") as f:
+            json.dump(data, f, indent=1)
+        os.replace(PRINTER_SETTINGS + ".part", PRINTER_SETTINGS)
+    return printer_settings(pid)
 # SnorbBurn keeps its own library, apart from SnorbCAD's: designs and templates
 BURN = os.path.join(HOME, "printer_data", "burn")
 BURN_TEMPLATES = os.path.join(HOME, "printer_data", "burn-templates")
@@ -132,6 +224,7 @@ QUALITY = {
                  "top_solid_layers": 5, "bottom_solid_layers": 5},
 }
 # Filament presets (direct drive extruder since 2026-11-11: short retraction).  Slicer keys are PrusaSlicer config keys; the rest:
+#   A printer whose feed is "bowden" (see PRINTER_SETTINGS) gets BOWDEN_RETRACT instead of the preset's retract_length.
 #   squish      default first-layer nozzle height change in mm vs. PLA
 #               (+ = higher = less squish).  PRINT_START applies it with
 #               SET_GCODE_OFFSET; a value saved on the printer (SAVE_VARIABLE
@@ -207,6 +300,16 @@ MATERIAL = {
             "max_volumetric_speed": 10, "first_layer_speed": 20},
 }
 MATERIAL_META = ("label", "squish", "speed_pct", "note", "tower")
+# Retraction through a tube (a stock Ender 3): starting points, tuned per filament on the Prepare page.
+# Flexible filament stretches in the tube, so it gets little.
+BOWDEN_RETRACT = {"tpu": 2.0, "petg": 5.5}
+BOWDEN_RETRACT_DEFAULT = 5.0
+
+
+def retract_for(key, feed):
+    if feed == "bowden":
+        return BOWDEN_RETRACT.get(key, BOWDEN_RETRACT_DEFAULT)
+    return MATERIAL[key]["retract_length"]
 SUPPORTS = {
     "none":      {"label": "No supports"},
     "auto":      {"label": "Supports everywhere"},
@@ -258,14 +361,14 @@ def base_speeds():
     return BASE_SPEEDS
 
 
-def materials_info():
-    """What the UI shows about each filament preset."""
+def materials_info(feed="direct"):
+    """What the UI shows about each filament preset, for a printer's feed."""
     return {k: {"label": v["label"], "note": v["note"], "squish": v["squish"],
                 "speed_pct": v["speed_pct"],
                 "temp": v["first_layer_temperature"],
                 "nozzle": v["temperature"], "bed_print": v["bed_temperature"],
                 "bed": v["first_layer_bed_temperature"],
-                "fan": v["max_fan_speed"], "retract": v["retract_length"],
+                "fan": v["max_fan_speed"], "retract": retract_for(k, feed),
                 "flow": v["max_volumetric_speed"], "tower": v["tower"]}
             for k, v in MATERIAL.items()}
 
@@ -373,6 +476,8 @@ def job_config(opts):
     key = opts.get("material", "pla")
     mat = MATERIAL[key]
     cfg.update({k: v for k, v in mat.items() if k not in MATERIAL_META})
+    # this printer's own retraction (an edit on the Prepare page still wins, below)
+    cfg["retract_length"] = retract_for(key, printer_settings(opts.get("printer"))["feed"])
     # PRINT_START applies the filament's first-layer squish (a value saved on
     # the printer for this filament wins over the default passed here).
     cfg["start_gcode"] = (
@@ -502,7 +607,7 @@ def run_slice(job_id, stl_paths, opts, workdir):
         # The filament's size calibration (scale + outsides); the test plate
         # itself is sliced without it.
         if opts.get("size_fix", True) and not opts.get("raw_size"):
-            sizecal.apply(SIZE_CAL.get(opts.get("material", "pla")), stl_paths, cfg)
+            sizecal.apply(size_cal_for(opts.get("printer"), opts.get("material", "pla")), stl_paths, cfg)
         with open(cfg_path, "w") as f:
             for k, v in cfg.items():
                 f.write("%s = %s\n" % (k, v))
@@ -600,6 +705,10 @@ class Handler(BaseHTTPRequestHandler):
     def query(self):
         return self.path.split("?", 1)[1].split("&") if "?" in self.path else []
 
+    def asked_printer(self):
+        """?printer=<id> on the address (printer 1 when not given or unknown)."""
+        return known_printer((parse_qs(urlparse(self.path).query).get("printer") or ["1"])[0])
+
     def route(self):
         path = self.path.split("?")[0]
         if path.startswith("/studio-api"):
@@ -613,19 +722,25 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["printers"]:
                 return self.send_json([{k: p.get(k) for k in ("id", "name", "prefix", "color")}
                                        for p in printers()])
+            if len(parts) == 2 and parts[0] == "printer-settings":
+                if known_printer(parts[1]) != parts[1]:
+                    return self.error("unknown printer", 404)
+                return self.send_json(printer_settings(parts[1]))
             if parts == ["info"]:
+                feed = printer_settings(self.asked_printer())["feed"]
                 return self.send_json({
+                    "feed": feed,
                     "slicer": self.server.slicer_version,
                     "quality": {k: v["label"] for k, v in QUALITY.items()},
                     "material": {k: v["label"] for k, v in MATERIAL.items()},
-                    "materials": materials_info(),
+                    "materials": materials_info(feed),
                     "supports": {k: v["label"] for k, v in SUPPORTS.items()},
                 })
             if parts == ["update"]:
                 return self.send_json(UPDATER.status())
             if parts == ["calibration", "size"]:
                 return self.send_json({
-                    "saved": SIZE_CAL.all(),
+                    "saved": size_cal_all(self.asked_printer()),
                     "measures": [{"key": k, "label": v[0], "size": v[1]}
                                  for k, v in sizecal.MEASURES.items()]})
             if parts == ["settings"]:
@@ -701,6 +816,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         parts = self.route()
         try:
+            if len(parts) == 2 and parts[0] == "printer-settings":
+                try:
+                    patch = json.loads(self.body() or b"{}")
+                except ValueError:
+                    return self.error("bad settings")
+                return self.send_json(save_printer_settings(parts[1], patch))
             if parts == ["settings"]:
                 try:
                     apps = clean_apps(json.loads(self.body() or b"{}").get("apps"))
@@ -761,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = self.route()
         try:
             if len(parts) == 3 and parts[:2] == ["calibration", "size"]:
-                SIZE_CAL.forget(unquote(parts[2]))
+                size_cal(self.asked_printer()).forget(unquote(parts[2]))
                 return self.send_json({"ok": True})
             if len(parts) == 2 and parts[0] == "models":
                 p = os.path.join(MODELS, safe_name(parts[1], MODEL_EXT))
@@ -977,7 +1098,7 @@ class Handler(BaseHTTPRequestHandler):
         except sizecal.CalError as e:
             return self.error(str(e))
         if req.get("save"):
-            result = SIZE_CAL.save(material, result)
+            result = size_cal(req.get("printer")).save(material, result)
         return self.send_json(result)
 
 

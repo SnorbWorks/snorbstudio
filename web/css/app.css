@@ -184,6 +184,10 @@ label.field select, label.field input { width: 62%; }
 .support-forecast.ok { background: #1d3326; }
 #supports { width: 100%; }
 .slice-panel .btn.big { width: 100%; margin-top: 6px; }
+/* two printers: the Slice button wears the colour of the printer it slices for */
+#slice-btn.for-printer { box-shadow: inset 0 -4px 0 var(--pc, transparent); }
+#send-plate-row { margin-top: 6px; }
+.feed-pick select { width: 100%; }
 .progress { margin-top: 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
 .progress .bar { grid-column: 1 / -1; height: 8px; background: var(--card2); border-radius: 4px; overflow: hidden; }
 .progress .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }

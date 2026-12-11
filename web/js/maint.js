@@ -2,7 +2,7 @@
 // calibration (Z offset, PID, mesh), calibration prints, config editor,
 // logs and Pi power.
 
-import { mr } from './moonraker.js';
+import { mr, printerKey } from './moonraker.js';
 import { $, el, toast, attempt, confirmBox, fmtBytes, fmtDuration, fmtDate } from './ui.js';
 import { BED } from './viewer.js';
 import * as fil from './filaments.js';
@@ -14,6 +14,7 @@ export function initMaint(theApp) {
   app = theApp;
   $('#mainsail-link').href = `http://${location.hostname}:8080/`;
   $('#fw-restart').onclick = restartFirmware;
+  initFeed();
   $('#svc-restart').onclick = restartService;
   $('#mesh-run').onclick = runMesh;
   $('#knob-check').onclick = runQuick;
@@ -129,6 +130,23 @@ const MM_PER_TURN = 0.7;
 // little past the map's edge where a knob sits outside it). Reading the map at
 // the knobs - not fitting a flat plane through it - is what catches a twisted
 // bed: two opposite corners low, the other two high, which a plane fit calls level.
+// How this printer pushes filament (kept on the Pi, per printer): it decides the retraction every slice starts from.
+async function initFeed() {
+  const pick = $('#feed-pick');
+  const su = await fil.printerSetup();
+  if (!su) { pick.disabled = true; $('#feed-note').textContent = 'The slicing helper on the Pi is not answering, so this cannot be read.'; return; }
+  pick.value = su.feed || 'direct';
+  fil.setupKnown('feed', pick.value);
+  let was = pick.value;
+  pick.onchange = async () => {
+    const to = pick.value;
+    const what = to === 'bowden' ? 'about 5 mm for most filaments (PETG 5.5, flexible 2)' : 'under 1 mm';
+    if (!await confirmBox('Change the filament feed?', `Slices for this printer will pull filament back ${what} between moves. A retraction you typed for a filament on the Prepare page stays as you set it. Files already sliced are not changed: slice them again.`, 'Change')) { pick.value = was; return; }
+    if (await fil.saveSetup('feed', to)) { was = to; toast('Saved for this printer', 'ok'); window.dispatchEvent(new CustomEvent('printer-feed-changed')); }
+    else { pick.value = was; toast('That was not saved: the Pi did not answer.', 'err', 7000); }
+  };
+}
+
 export function bedAt(pts, min, max, x, y) {
   const ny = pts.length, nx = pts[0].length;
   const gx = (x - min[0]) / (max[0] - min[0]) * (nx - 1), gy = (y - min[1]) / (max[1] - min[1]) * (ny - 1);
@@ -155,7 +173,7 @@ export function knobTurns(heights, rates = {}) {
  * turn, and the next advice uses that. Kept in this browser.
  * Returns { rates, learned: names that have a learned rate }.
  */
-const KNOB_KEY = 'studio.knobs';
+const KNOB_KEY = printerKey('studio.knobs');            // knob rates belong to one printer's bed
 export function learnRates(prev, heights, sig) {
   const rates = { ...(prev?.rates || {}) };
   if (prev && prev.sig !== sig && prev.ref && prev.rel && prev.turns) {
@@ -559,12 +577,12 @@ function sizeCard() {
   }
 
   async function renderSaved() {
-    const r = await (await fetch('/studio-api/calibration/size')).json();
+    const r = await (await fetch(`/studio-api/calibration/size?printer=${encodeURIComponent(mr.printerId)}`)).json();
     measures = r.measures; if (!inputs.childElementCount) renderInputs();
     const rows = Object.entries(r.saved || {});
     saved.replaceChildren(...(rows.length ? rows.map(([k, c]) => el('div', { class: 'sz-row' },
-      el('b', {}, matLabel(k)), el('span', {}, `${sizeSummary(c)} · ${c.date || ''}`),
-      el('button', { class: 'btn sm ghost', onclick: () => forget(k) }, 'Forget'))) :
+      el('b', {}, matLabel(k)), el('span', {}, `${sizeSummary(c)} · ${c.borrowed ? 'printer 1\u2019s, used until this printer is measured' : c.date || ''}`),
+      c.borrowed ? null : el('button', { class: 'btn sm ghost', onclick: () => forget(k) }, 'Forget'))) :
       [el('span', { class: 'muted' }, 'Nothing saved yet: prints are sliced at the size drawn.')]));
   }
 
@@ -578,7 +596,7 @@ function sizeCard() {
     const key = matSel.value;
     try {
       const r = await fetch('/studio-api/calibration/size', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ material: key, measured: save && last ? last.measured : readings(), save }) });
+        body: JSON.stringify({ material: key, measured: save && last ? last.measured : readings(), save, printer: mr.printerId }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'Failed');
       if (save) {
@@ -601,7 +619,7 @@ function sizeCard() {
 
   async function forget(k) {
     if (!await confirmBox(`Forget the ${matLabel(k)} size calibration?`, 'Prints with this filament go back to the size drawn, with no corrections.', 'Forget')) return;
-    await attempt(() => fetch(`/studio-api/calibration/size/${encodeURIComponent(k)}`, { method: 'DELETE' }), 'Forgotten');
+    await attempt(() => fetch(`/studio-api/calibration/size/${encodeURIComponent(k)}?printer=${encodeURIComponent(mr.printerId)}`, { method: 'DELETE' }), 'Forgotten');
     window.dispatchEvent(new CustomEvent('sizecal-changed'));
     renderSaved();
   }

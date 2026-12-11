@@ -57,7 +57,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 # what the Pi passes on to the printer; nothing answers those here
 ELSEWHERE = ("/websocket", "/printer/", "/api/", "/access/", "/machine/", "/server/")
 # the parts of /studio-api/ that need the printer's Pi
-PI_ONLY = ("slice", "jobs", "gcode", "calibration", "printers")
+PI_ONLY = ("slice", "jobs", "gcode", "calibration", "printers", "printer-settings")
 
 
 # ---------------------------------------------------------------- updates from GitHub

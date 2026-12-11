@@ -20,6 +20,28 @@ export function chosenPrinter() {
   return { id: '1', prefix: '' };
 }
 
+// Each printer has its own space in the browser: its plate, its print settings, its filament
+// tweaks and its bed-knob rates. Printer 1 keeps the plain names (what was saved before there
+// were two printers); any other printer's are kept under its own name. `carry` = the first
+// time another printer is used, start it from printer 1's saved values instead of from nothing.
+export const printerKeyFor = (id, base) => (String(id) === '1' ? base : `${base}.printer-${String(id).replace(/[^\w-]/g, '_')}`);
+export function printerKey(base, carry = false) {
+  const id = chosenPrinter().id;
+  if (id === '1') return base;
+  const key = printerKeyFor(id, base);
+  if (carry) {
+    try { if (localStorage.getItem(key) === null) { const v = localStorage.getItem(base); if (v !== null) localStorage.setItem(key, v); } } catch (e) { /* ignore */ }
+  }
+  return key;
+}
+
+// The printers this Pi drives ([{id, name, prefix, color}]); [] when it cannot be asked.
+let printerListP = null;
+export function printerList() {
+  if (!printerListP) printerListP = fetch('/studio-api/printers', { cache: 'no-store' }).then((r) => r.json()).then((l) => (Array.isArray(l) ? l : [])).catch(() => []);
+  return printerListP;
+}
+
 export class Moonraker extends EventTarget {
   constructor() {
     super();

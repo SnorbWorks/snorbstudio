@@ -9,7 +9,7 @@ import { Viewer, BED } from './viewer.js';
 import { Hotend } from './hotend.js';
 import * as T from './mesh_tools.js';
 import { GcodePreview, parseGcode, FEATURES } from './gcode_preview.js';
-import { mr } from './moonraker.js';
+import { mr, printerKey, printerKeyFor, printerList, PRINTER_KEY } from './moonraker.js';
 import { buildShape, shapeName, shapeForm } from './shapes.js';
 import { $, $$, el, toast, attempt, confirmBox, fmtBytes, fmtDate, debounce } from './ui.js';
 import * as fil from './filaments.js';
@@ -128,7 +128,7 @@ async function addShape() {
 
 // --------------------------------------------------------------- plate memory
 
-const PLATE_KEY = 'studio.plate';
+const PLATE_KEY = printerKey('studio.plate');          // each printer has its own plate
 const savePlate = debounce(() => {
   const plate = models().filter((m) => m.userData.lib).map((m) => ({
     lib: m.userData.lib, p: m.position.toArray(), q: m.quaternion.toArray(), s: m.scale.toArray() }));
@@ -410,6 +410,9 @@ function wireSidebar() {
   mr.on('status', (st) => { if (st && ('save_variables' in st)) materialInfo(); });
   wireAdvanced();
   $('#slice-btn').onclick = slice;
+  initTwoPrinters();
+  // Maintenance changed how this printer feeds filament: read the presets (retraction) again
+  window.addEventListener('printer-feed-changed', () => { fil.forgetInfo(); invalidateSlice(); loadInfo(); });
   $('#slice-cancel').onclick = () => currentJob && fetch(`/studio-api/jobs/${currentJob}/cancel`, { method: 'POST' });
   $('#print-now').onclick = () => lastSlice && app.startPrint(lastSlice.file);
   $('#show-preview').onclick = () => lastSlice && previewFile(lastSlice.file);
@@ -427,9 +430,19 @@ function wireSidebar() {
 // never leaks into PETG).  Only values that differ from the preset are sent.
 const FILAMENT_FIELDS = { temperature: 'nozzle', bed_temperature: 'bed_print',
   max_fan_speed: 'fan', retract_length: 'retract', speed_pct: 'speed_pct' };
-const EDITS_KEY = 'studio.filamentEdits';
+const EDITS_KEY = printerKey('studio.filamentEdits');
+// Another printer starts from printer 1's filament changes, except retraction: that belongs to the machine, not the spool.
+if (EDITS_KEY !== 'studio.filamentEdits') {
+  try {
+    if (localStorage.getItem(EDITS_KEY) === null) {
+      const e = JSON.parse(localStorage.getItem('studio.filamentEdits') || '{}');
+      for (const m of Object.values(e)) if (m && typeof m === 'object') delete m.retract_length;
+      localStorage.setItem(EDITS_KEY, JSON.stringify(e));
+    }
+  } catch (x) { /* ignore */ }
+}
 const loadEdits = () => { try { return JSON.parse(localStorage.getItem(EDITS_KEY) || '{}'); } catch (e) { return {}; } };
-const saveEdits = (e) => { try { localStorage.setItem(EDITS_KEY, JSON.stringify(e)); } catch (x) { /* private mode */ } };
+const saveEdits = (e) => { try { localStorage.setItem(EDITS_KEY, JSON.stringify(e)); } catch (x) { /* private mode */ } fil.saveSetup('edits', e); };
 const isFilamentField = (f) => f.dataset.adv in FILAMENT_FIELDS;
 
 function fillFilamentFields() {
@@ -516,14 +529,55 @@ function duplicate(arrangeNow = true) {
   changed();
 }
 
-const SETTINGS_KEY = 'studio.printSettings';
+const SETTINGS_KEY = printerKey('studio.printSettings', true);
 function saveSettings() {
+  const s = {
+    quality: $('#quality').value, material: $('#material').value, supports: $('#supports').value,
+    brim: $('#brim').value, infill: $('#infill').value, angle: $('#overhang-angle').value,
+    advanced: generalAdvanced() };
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch (e) { /* private mode */ }
+  fil.saveSetup('print', s);
+}
+
+// This printer's print settings and filament changes live on the Pi, so every device sees the same.
+// What the Pi holds replaces this browser's copy; a Pi that holds nothing yet is given this browser's.
+async function syncSetup() {
+  const su = await fil.printerSetup();
+  if (!su) return;
+  for (const [part, key] of [['print', SETTINGS_KEY], ['edits', EDITS_KEY]]) {
+    try {
+      if (su[part]) { localStorage.setItem(key, JSON.stringify(su[part])); fil.setupKnown(part, su[part]); }
+      else { const mine = JSON.parse(localStorage.getItem(key) || 'null'); if (mine && part === 'edits') fil.saveSetup(part, mine); }
+    } catch (e) { /* ignore */ }
+  }
+}
+
+// With two printers: the Slice button says which one it slices for, and the plate can be handed to the other.
+async function initTwoPrinters() {
+  const list = await printerList();
+  const me = list.find((p) => String(p.id) === mr.printerId);
+  if (list.length < 2 || !me) return;
+  $('#slice-btn').textContent = `Slice for ${me.name}`;
+  $('#slice-btn').classList.add('for-printer');
+  const row = $('#send-plate-row');
+  row.classList.remove('hidden');
+  row.replaceChildren(...list.filter((p) => p !== me).map((p) => el('button', { class: 'btn sm ghost', title: `Put these parts on ${p.name}'s plate, laid out the same, and switch to it`,
+    onclick: () => sendPlate(p) }, `Send plate to ${p.name} \u2192`)));
+}
+async function sendPlate(to) {
+  const all = models(), mine = all.filter((m) => m.userData.lib);
+  if (!all.length) return toast('The plate is empty.', 'err');
+  if (!mine.length) return toast('These parts are not in the library, so they cannot be handed over. Add them from the library first.', 'err', 8000);
+  const left = all.length - mine.length;
+  if (!await confirmBox(`Send this plate to ${to.name}?`,
+    `${mine.length} part${mine.length > 1 ? 's go' : ' goes'} onto ${to.name}'s plate, laid out the same, replacing what is on it now. SnorbPrint then switches to ${to.name}, with its own filament and settings. This plate stays as it is.`
+    + (left ? ` ${left} part${left > 1 ? 's are' : ' is'} not from the library and will not go across.` : ''), 'Send')) return;
+  const plate = mine.map((m) => ({ lib: m.userData.lib, p: m.position.toArray(), q: m.quaternion.toArray(), s: m.scale.toArray() }));
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({
-      quality: $('#quality').value, material: $('#material').value, supports: $('#supports').value,
-      brim: $('#brim').value, infill: $('#infill').value, angle: $('#overhang-angle').value,
-      advanced: generalAdvanced() }));
-  } catch (e) { /* private mode */ }
+    localStorage.setItem(printerKeyFor(to.id, 'studio.plate'), JSON.stringify(plate));
+    localStorage.setItem(PRINTER_KEY, JSON.stringify({ id: String(to.id), prefix: to.prefix || '' }));
+  } catch (e) { return toast('Could not hand the plate over in this browser.', 'err'); }
+  location.reload();
 }
 
 async function loadInfo() {
@@ -532,6 +586,7 @@ async function loadInfo() {
     toast('The slicing helper on the Pi is not running.', 'err', 8000);
     return;
   }
+  await syncSetup();
   const fill = (sel, opts) => $(sel).replaceChildren(...Object.entries(opts).map(([v, l]) => el('option', { value: v }, l)));
   fill('#quality', info.quality); fill('#material', info.material); fill('#supports', info.supports);
   $('#quality').value = 'standard';
@@ -585,10 +640,11 @@ function materialInfo() {
     if (draw !== infoDraw) return;
     const c = cals[key];
     if (!c) return box.append(el('div', { class: 'muted small' }, 'Size: not calibrated for this filament (Maintenance › Size calibration).'));
+    const whose = c.borrowed ? ' Borrowed from printer 1 until this printer is measured.' : '';
     const cb = el('input', { type: 'checkbox', checked: sizeFixOn, onchange: () => { sizeFixOn = cb.checked; invalidateSlice(); } });
     const f = (s) => `${s < 1 ? '+' : '−'}${Math.abs((1 / s - 1) * 100).toFixed(2)} %`;
-    box.append(el('label', { class: 'small size-fix', title: `Measured ${c.date || ''}. Scales the part in X and Y and moves its walls so it prints the size drawn.` }, cb,
-      ` Size fix: X ${f(c.sx)}, Y ${f(c.sy)}, walls ${c.outside > 0 ? '−' : '+'}${Math.abs(c.outside).toFixed(2)} mm`));
+    box.append(el('label', { class: 'small size-fix', title: `Measured ${c.date || ''}. Scales the part in X and Y and moves its walls so it prints the size drawn.${whose}` }, cb,
+      ` Size fix${c.borrowed ? ' (printer 1\u2019s)' : ''}: X ${f(c.sx)}, Y ${f(c.sy)}, walls ${c.outside > 0 ? '−' : '+'}${Math.abs(c.outside).toFixed(2)} mm`));
   });
 }
 
