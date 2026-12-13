@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SnorbStudio</title>
+<link rel="icon" type="image/png" href="../img/snorb-64.png">
+<link rel="apple-touch-icon" href="../img/snorb-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SnorbStudio">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#211427">
+<!--
+  SnorbStudio on a phone: what every machine is doing, nothing else.
+  The main page (web/index.html) sends a phone here; "Full site" goes back for this visit.
+  Self-contained on purpose (plain JS, no imports, no build), like web/cut/index.html.
+  Reads: each printer's Moonraker (/printer/..., /p2/printer/...), the ShopBot bridge
+  (/cut-api/), the engravers (/burn-api/, office copy only). Controls: Pause / Resume /
+  Cancel for a print; Pause / Stop for a cut or a burn (Resume of those is at the machine).
+-->
+<style>
+:root {
+  --bg: #170e1a; --bar: #211427; --card: #2a1a30; --card2: #33213a; --line: #452d4d;
+  --text: #f4e9f5; --muted: #a893ab; --accent: #d9a3d8; --pink: #f7b6c8;
+  --ok: #7fd1a0; --run: #8fb8ff; --warn: #f7c873; --err: #ff8a8a;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+body { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+header {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: var(--bar); border-bottom: 1px solid var(--line);
+}
+header img { width: 30px; height: 30px; }
+header h1 { font-size: 19px; margin: 0; flex: 1; font-weight: 650; }
+header .live { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+header .live.on { background: var(--ok); }
+header a { color: var(--accent); text-decoration: none; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
+main { padding: 12px; display: grid; gap: 12px; max-width: 640px; margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+.head { display: flex; align-items: center; gap: 8px; }
+.head .name { font-weight: 650; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head .chip { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.pill { font-size: 13px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--card2); color: var(--muted); white-space: nowrap; }
+.pill.ready { color: var(--ok); } .pill.run { color: #10131c; background: var(--run); }
+.pill.paused { color: #241a05; background: var(--warn); } .pill.error { color: #2a0c0c; background: var(--err); }
+.pill.done { color: #0c2416; background: var(--ok); }
+.body { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
+.ring { position: relative; width: 104px; height: 104px; flex: none; }
+.ring svg { width: 104px; height: 104px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 9; }
+.ring .bg { stroke: var(--card2); } .ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .6s; }
+.ring.paused .fg { stroke: var(--warn); } .ring.done .fg { stroke: var(--ok); }
+.ring b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 24px; font-weight: 700; }
+.ring img { position: absolute; inset: 16px; width: 72px; height: 72px; object-fit: contain; border-radius: 50%; opacity: .22; }
+.facts { flex: 1; min-width: 0; display: grid; gap: 4px; font-size: 14px; }
+.facts .file { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.facts .big { font-size: 20px; font-weight: 700; }
+.facts .m, .m { color: var(--muted); }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-top: 12px; font-size: 14px; }
+.grid div span { display: block; color: var(--muted); font-size: 12px; }
+.bar { height: 8px; border-radius: 6px; background: var(--card2); overflow: hidden; margin-top: 12px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .6s; }
+.bar.paused i { background: var(--warn); }
+.note { margin-top: 10px; font-size: 14px; color: var(--warn); }
+.note.m { color: var(--muted); }
+.btns { display: flex; gap: 8px; margin-top: 12px; }
+.btns button { flex: 1; font: inherit; font-weight: 600; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); color: var(--text); }
+.btns button.warn { color: var(--warn); } .btns button.go { color: var(--ok); } .btns button.stop { color: var(--err); }
+.btns button:disabled { opacity: .4; }
+.temps { display: flex; gap: 14px; margin-top: 10px; font-size: 14px; color: var(--muted); }
+.temps b { color: var(--text); font-weight: 600; }
+.empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 0 0; }
+/* the confirm box */
+.veil { position: fixed; inset: 0; background: rgba(10, 5, 12, .7); display: flex; align-items: flex-end; z-index: 10; }
+.veil[hidden] { display: none; }
+.sheet { width: 100%; background: var(--bar); border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
+.sheet h2 { margin: 0 0 6px; font-size: 18px; } .sheet p { margin: 0 0 4px; color: var(--muted); }
+.toast { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; z-index: 11; }
+.toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <img src="../img/snorb.png" alt="">
+  <h1>SnorbStudio</h1>
+  <i class="live" id="live" title="Updating"></i>
+  <a href="../" id="full">Full site</a>
+</header>
+<main id="cards"><div class="empty">Looking for the machines…</div></main>
+<footer id="foot"></footer>
+<div class="veil" id="veil" hidden><div class="sheet">
+  <h2 id="ask-t"></h2><p id="ask-p"></p>
+  <div class="btns"><button id="ask-no">Back</button><button id="ask-yes" class="stop"></button></div>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const COLORS = ['#d9a3d8', '#7fd1c7', '#f7c873', '#8fb8ff'];   // same order as the main page's printer picker
+const POLL_MS = 2000;
+
+// ---------- little helpers ----------
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) n[k] = v; else if (k === 'style') n.style.cssText = v; else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : String(c));
+  return n;
+}
+async function getJ(url, ms = 5000) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try { const r = await fetch(url, { cache: 'no-store', signal: c.signal }); if (!r.ok) throw new Error(r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+async function postJ(url) {
+  try { const r = await fetch(url, { method: 'POST' }); const j = await r.json().catch(() => ({})); return { ok: r.ok && j.ok !== false, j }; }
+  catch (e) { return { ok: false, j: { message: 'No answer.' } }; }
+}
+function dur(sec) {
+  if (sec == null || !isFinite(sec)) return '–';
+  sec = Math.max(0, Math.round(sec));
+  const hh = Math.floor(sec / 3600), mm = Math.floor(sec % 3600 / 60);
+  if (hh) return `${hh} h ${mm} min`;
+  if (mm) return `${mm} min`;
+  return `${sec} s`;
+}
+const clock = (sec) => new Date(Date.now() + sec * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const temp = (o) => (o && typeof o.temperature === 'number' ? `${o.temperature.toFixed(0)}°${o.target ? ` → ${o.target.toFixed(0)}°` : ''}` : '–');
+function ring(frac, cls, label, img) {
+  const C = 2 * Math.PI * 44;
+  const pic = svg('svg', { viewBox: '0 0 104 104' });
+  pic.append(svg('circle', { class: 'bg', cx: 52, cy: 52, r: 44 }),
+    svg('circle', { class: 'fg', cx: 52, cy: 52, r: 44, 'stroke-dasharray': C, 'stroke-dashoffset': C * (1 - Math.max(0, Math.min(1, frac))) }));
+  return h('div', { class: `ring ${cls || ''}` }, pic,
+    img ? h('img', { src: img, alt: '' }) : null,
+    h('b', {}, label));
+}
+function svg(tag, attrs) { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 4000); }
+function ask(title, text, yes) {
+  return new Promise((done) => {
+    $('ask-t').textContent = title; $('ask-p').textContent = text; $('ask-yes').textContent = yes; $('veil').hidden = false;
+    const end = (v) => { $('veil').hidden = true; done(v); };
+    $('ask-yes').onclick = () => end(true); $('ask-no').onclick = () => end(false);
+    $('veil').onclick = (e) => { if (e.target === $('veil')) end(false); };
+  });
+}
+async function act(url, okMsg) { const r = await postJ(url); toast(r.j.message || (r.ok ? okMsg : 'That did not work.')); poll(); }
+
+// "Full site" is for this visit only: the next time the phone opens SnorbStudio it comes here again.
+$('full').onclick = () => { try { sessionStorage.setItem('studio.fullsite', '1'); } catch (e) { /* ignore */ } };
+try { sessionStorage.removeItem('studio.fullsite'); } catch (e) { /* ignore */ }
+
+// ---------- what this copy of SnorbStudio has ----------
+let printers = [], showCut = true;
+async function discover() {
+  try { const l = await getJ('/studio-api/printers'); printers = Array.isArray(l) ? l : []; } catch (e) { printers = []; }   // the office copy has none
+  printers.forEach((p, i) => { p.prefix = p.prefix || ''; p.color = p.color || COLORS[i % COLORS.length]; });
+  try { const s = await getJ('/studio-api/settings'); if (s && s.apps && s.apps.cut === false) showCut = false; } catch (e) { /* default: shown */ }
+}
+
+// ---------- printers (Moonraker) ----------
+const meta = {};   // per printer: { file, est, thumb }
+const QUERY = 'print_stats&virtual_sdcard=progress&display_status=progress,message&extruder=temperature,target&heater_bed=temperature,target&idle_timeout=state&gcode_move=gcode_position';
+async function printerState(p) {
+  try {
+    return { st: (await getJ(`${p.prefix}/printer/objects/query?${QUERY}`)).result.status };
+  } catch (e) {
+    try { const i = (await getJ(`${p.prefix}/printer/info`)).result; return { down: i.state_message || `Klipper: ${i.state}` }; }
+    catch (e2) { return { down: 'Not answering' }; }
+  }
+}
+async function loadMeta(p, file) {
+  const m = meta[p.id] = { file, est: null, thumb: null };
+  if (!file) return;
+  try {
+    const r = (await getJ(`${p.prefix}/server/files/metadata?filename=${encodeURIComponent(file)}`)).result;
+    m.est = r.estimated_time || null;
+    const th = (r.thumbnails || []).slice().sort((a, b) => b.width - a.width)[0];
+    const dir = file.includes('/') ? file.slice(0, file.lastIndexOf('/') + 1) : '';
+    if (th) m.thumb = `${p.prefix}/server/files/gcodes/${(dir + th.relative_path).split('/').map(encodeURIComponent).join('/')}`;
+  } catch (e) { /* the file may be gone */ }
+}
+function printerCard(p, r) {
+  const head = (label, cls) => h('div', { class: 'head' }, h('i', { class: 'chip', style: `background:${p.color}` }), h('span', { class: 'name' }, p.name || 'Printer'), h('span', { class: `pill ${cls}` }, label));
+  if (r.down) return h('section', { class: 'card' }, head('Offline', 'error'), h('div', { class: 'note' }, r.down));
+  const s = r.st, ps = s.print_stats || {}, state = ps.state || 'standby';
+  const active = state === 'printing' || state === 'paused';
+  const m = meta[p.id] || {};
+  const prog = s.display_status?.progress ?? s.virtual_sdcard?.progress ?? 0;
+  const temps = h('div', { class: 'temps' }, h('span', {}, 'Nozzle ', h('b', {}, temp(s.extruder))), h('span', {}, 'Bed ', h('b', {}, temp(s.heater_bed))));
+  if (!active) {
+    const busy = s.idle_timeout?.state === 'Printing';
+    const last = { complete: ['Finished', 'done'], cancelled: ['Cancelled', ''], error: ['Stopped with an error', 'error'] }[state];
+    const card = h('section', { class: 'card' }, head(busy ? 'Busy' : last ? last[0] : 'Ready', busy ? 'run' : last ? last[1] : 'ready'));
+    if (last && ps.filename) card.append(h('div', { class: 'body' }, ring(state === 'complete' ? 1 : prog, state === 'complete' ? 'done' : 'paused', state === 'complete' ? '✓' : `${Math.round(prog * 100)}%`, m.thumb),
+      h('div', { class: 'facts' }, h('div', { class: 'file' }, ps.filename), h('div', { class: 'm' }, `Took ${dur(ps.total_duration)}`), ps.message ? h('div', { class: 'm' }, ps.message) : null)));
+    else card.append(h('div', { class: 'note m' }, busy ? 'Working on something (heating, homing or a calibration).' : 'Nothing printing.'));
+    card.append(temps);
+    return card;
+  }
+  const d = ps.print_duration || 0;
+  const fileRem = prog > 0.02 ? d / prog - d : null, slicerRem = m.est ? Math.max(0, m.est - d) : null;
+  const rem = slicerRem != null && fileRem != null && prog > 0.1 ? (slicerRem + fileRem) / 2 : (slicerRem ?? fileRem);   // as the Print page works it out
+  const info = ps.info || {};
+  const paused = state === 'paused';
+  return h('section', { class: 'card' }, head(paused ? 'Paused' : 'Printing', paused ? 'paused' : 'run'),
+    h('div', { class: 'body' }, ring(prog, paused ? 'paused' : '', `${Math.round(prog * 100)}%`, m.thumb),
+      h('div', { class: 'facts' },
+        h('div', { class: 'file' }, ps.filename),
+        h('div', { class: 'big' }, rem != null ? `${dur(rem)} left` : 'Working out the time…'),
+        rem != null && !paused ? h('div', { class: 'm' }, `Done about ${clock(rem)}`) : null)),
+    h('div', { class: 'grid' },
+      h('div', {}, h('span', {}, 'Layer'), info.total_layer ? `${info.current_layer || 0} of ${info.total_layer}` : '–'),
+      h('div', {}, h('span', {}, 'Height'), `${(s.gcode_move?.gcode_position?.[2] ?? 0).toFixed(2)} mm`),
+      h('div', {}, h('span', {}, 'Printing for'), dur(ps.total_duration)),
+      h('div', {}, h('span', {}, 'Filament used'), ps.filament_used ? `${(ps.filament_used / 1000).toFixed(2)} m` : '–')),
+    temps,
+    s.display_status?.message || ps.message ? h('div', { class: 'note m' }, s.display_status?.message || ps.message) : null,
+    h('div', { class: 'btns' },
+      paused ? h('button', { class: 'go', onclick: async () => { if (await ask(`Resume ${p.name}?`, 'The print carries on from where it paused.', 'Resume')) act(`${p.prefix}/printer/print/resume`, 'Resuming'); } }, 'Resume')
+        : h('button', { class: 'warn', onclick: async () => { if (await ask(`Pause ${p.name}?`, 'The nozzle lifts and waits. Resume from here or at the printer.', 'Pause')) act(`${p.prefix}/printer/print/pause`, 'Pausing'); } }, 'Pause'),
+      h('button', { class: 'stop', onclick: async () => { if (await ask(`Cancel the print on ${p.name}?`, 'The print stops for good. It can\'t be resumed.', 'Cancel print')) act(`${p.prefix}/printer/print/cancel`, 'Cancelling'); } }, 'Cancel')));
+}
+
+// ---------- the ShopBot (SnorbCut bridge) ----------
+// The bridge reports where the head is, not how far through the job it is, so progress is
+// found the way web/cut/index.html finds it: the job's moves, and the head's place along them.
+// (A trimmed copy of that page's parseJob / track / doneTime: keep the two in step.)
+const RAPID = 4;   // in/s, the SnorbCut page's default jog speed
+let cut = { st: null, fails: 0, jobName: undefined, job: null, prog: { i: 0, f: 0, lostAt: 0 } };
+function parseJob(text) {
+  const segs = []; let x = null, y = null, z = null, mode = 1, feed = 1, mvXY = 2, mvZ = 1, jgXY = RAPID, jgZ = RAPID / 2;
+  const add = (nx, ny, nz, sp) => {
+    if (x === null || y === null) { x = nx; y = ny; z = nz; return; }
+    const len = Math.hypot(nx - x, ny - y, nz - z);
+    if (len > 1e-6) segs.push({ x0: x, y0: y, z0: z, x1: nx, y1: ny, z1: nz, len, t: len / Math.max(sp, 0.01) });
+    x = nx; y = ny; z = nz;
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.split("'")[0].split(';')[0].replace(/\(.*?\)/g, '').trim().toUpperCase();
+    if (!line) continue;
+    const isSb = /^[A-Z][A-Z0-9]\s*(,|$)/.test(line) && !/^[GMTNF]\d/.test(line.replace(/\s/g, '')) || /^[MJ][XYZ23]\s*,/.test(line);
+    if (!isSb) {
+      const g = line.match(/G0*([0123])(?![0-9])/); if (g) mode = +g[1];
+      const f = line.match(/F(-?\d*\.?\d+)/); if (f) feed = +f[1] / 60;
+      const mx = line.match(/X(-?\d*\.?\d+)/), my = line.match(/Y(-?\d*\.?\d+)/), mz = line.match(/Z(-?\d*\.?\d+)/);
+      if (mx || my || mz) {
+        const nx = mx ? +mx[1] : (x === null ? 0 : x), ny = my ? +my[1] : (y === null ? 0 : y), nz = mz ? +mz[1] : (z === null ? 0 : z);
+        if (z === null) z = nz;
+        add(nx, ny, nz, mode === 0 ? RAPID : feed);
+      }
+      continue;
+    }
+    const p = line.split(',').map((s) => s.trim()), c = p[0];
+    const num = (i) => (p[i] !== undefined && p[i] !== '' && !isNaN(+p[i]) ? +p[i] : null);
+    const cx = x === null ? 0 : x, cy = y === null ? 0 : y, cz = z === null ? 0 : z;
+    if (c === 'MS') { if (num(1) !== null) mvXY = num(1); if (num(2) !== null) mvZ = num(2); continue; }
+    if (c === 'JS') { if (num(1) !== null) jgXY = num(1); if (num(2) !== null) jgZ = num(2); continue; }
+    const rapid = c[0] === 'J';
+    let nx = cx, ny = cy, nz = cz, hit = false;
+    if (c === 'M2' || c === 'J2' || c === 'M3' || c === 'J3') { if (num(1) !== null) nx = num(1); if (num(2) !== null) ny = num(2); if (c[1] === '3' && num(3) !== null) nz = num(3); hit = true; }
+    else if (c === 'MX' || c === 'JX') { if (num(1) !== null) { nx = num(1); hit = true; } }
+    else if (c === 'MY' || c === 'JY') { if (num(1) !== null) { ny = num(1); hit = true; } }
+    else if (c === 'MZ' || c === 'JZ') { if (num(1) !== null) { nz = num(1); hit = true; } }
+    if (!hit) continue;
+    if (z === null) z = nz;
+    const xy = Math.hypot(nx - cx, ny - cy) > 1e-6;
+    add(nx, ny, nz, rapid ? (xy ? jgXY : jgZ) : (xy ? mvXY : mvZ));
+  }
+  let cum = 0;
+  for (const s of segs) { cum += s.t; s.cum = cum; }
+  return segs.length ? { segs, total: cum } : null;
+}
+function nearest(s, p) {
+  const dx = s.x1 - s.x0, dy = s.y1 - s.y0, dz = s.z1 - s.z0, L = dx * dx + dy * dy + dz * dz;
+  let f = L > 0 ? ((p.x - s.x0) * dx + (p.y - s.y0) * dy + (p.z - s.z0) * dz) / L : 0; f = Math.max(0, Math.min(1, f));
+  return { f, dxy: Math.hypot(p.x - (s.x0 + dx * f), p.y - (s.y0 + dy * f)), dz: Math.abs(p.z - (s.z0 + dz * f)) };
+}
+function track(p) {
+  const job = cut.job, prog = cut.prog; if (!job) return;
+  const segs = job.segs, n = segs.length, now = performance.now();
+  let acc = 0, found = -1, ff = 0;
+  for (let j = prog.i; j < n && acc < 8 && j < prog.i + 600; j++) {
+    const r = nearest(segs[j], p);
+    if (r.dxy < 0.12 && r.dz < 0.05 && !(j === prog.i && r.f < prog.f - 0.02)) { found = j; ff = r.f; break; }
+    acc += segs[j].len;
+  }
+  if (found < 0) {   // lost (or just opened part-way through): look over the whole job
+    if (prog.lostAt && now - prog.lostAt < 2500) return;
+    if (!prog.lostAt && prog.i > 0) { prog.lostAt = now; return; }
+    let best = Infinity;
+    for (let j = 0; j < n; j++) { const r = nearest(segs[j], p), d = r.dxy + r.dz * 3; if (d < best - 1e-9) { best = d; found = j; ff = r.f; } }
+    if (best > 0.5) { prog.lostAt = prog.lostAt || now; return; }
+  }
+  prog.lostAt = 0; prog.i = found; prog.f = ff;
+}
+function doneTime() { const j = cut.job; if (!j) return 0; const s = j.segs[Math.min(cut.prog.i, j.segs.length - 1)]; return s.cum - s.t * (1 - cut.prog.f); }
+async function cutState() {
+  try {
+    const s = await getJ('/cut-api/status', 6000);
+    cut.fails = 0; cut.st = s;
+    if (s.job !== cut.jobName) {
+      cut.jobName = s.job; cut.job = null; cut.prog = { i: 0, f: 0, lostAt: 0 };
+      try { const j = await getJ('/cut-api/job', 15000); cut.job = j.text ? parseJob(j.text) : null; } catch (e) { /* no job */ }
+    }
+    if (cut.job && (s.running || s.paused) && !s.task) track({ x: s.x, y: s.y, z: s.z });
+  } catch (e) { if (++cut.fails > 2) cut.st = null; }
+}
+function cutCard() {
+  const s = cut.st;
+  const head = (label, cls) => h('div', { class: 'head' }, h('i', { class: 'chip', style: 'background:#f7b6c8' }), h('span', { class: 'name' }, 'ShopBot'), h('span', { class: `pill ${cls}` }, label));
+  if (!s) return h('section', { class: 'card' }, head('Not reachable', 'error'), h('div', { class: 'note m' }, 'Is the ShopBot laptop on, with SnorbCut running?'));
+  if (!s.sb3) return h('section', { class: 'card' }, head('SB3 not running', 'error'), h('div', { class: 'note m' }, 'Start SB3 on the ShopBot laptop.'));
+  const active = s.running || s.paused, plan = s.plan;
+  const waiting = plan && plan.state === 'waiting' && !s.task && !s.running;
+  const label = s.paused ? 'Paused' : waiting ? 'Waiting at a step' : s.task === 'xy' ? 'Homing' : s.task === 'z' ? 'Zeroing Z' : s.running ? (s.preview ? 'Previewing' : 'Cutting') : 'Ready';
+  const cls = s.paused || waiting ? 'paused' : s.running || s.task ? 'run' : 'ready';
+  const card = h('section', { class: 'card' }, head(label, cls));
+  const name = (active && s.file) || s.job || '';
+  if (name) card.append(h('div', { class: 'facts', style: 'margin-top:10px' }, h('div', { class: 'file' }, name)));
+  const jobRun = active && !s.task;
+  if (cut.job && jobRun) {
+    const dn = doneTime(), frac = dn / cut.job.total;
+    card.append(h('div', { class: `bar ${s.paused ? 'paused' : ''}` }, h('i', { style: `width:${(frac * 100).toFixed(1)}%` })),
+      h('div', { class: 'grid' },
+        h('div', {}, h('span', {}, 'Done'), `${Math.round(frac * 100)}%`),
+        h('div', {}, h('span', {}, 'Left (about)'), dur(cut.job.total - dn))));
+  }
+  if (plan && plan.items && plan.items.length && plan.state && plan.state !== 'idle') {
+    const stages = plan.items.filter((it) => it.t === 'stage');
+    const at = plan.items[plan.at];
+    const k = plan.items.slice(0, (plan.at || 0) + 1).filter((it) => it.t === 'stage').length;
+    if (waiting && at) card.append(h('div', { class: 'note' }, `Step: ${at.name}${at.note ? ` (${at.note})` : ''}. Carry on at the ShopBot laptop.`));
+    else if (stages.length > 1 && at && at.t === 'stage') card.append(h('div', { class: 'note m' }, `Stage ${k} of ${stages.length}: ${at.label}`));
+  }
+  card.append(h('div', { class: 'temps' }, h('span', {}, 'X ', h('b', {}, s.x.toFixed(3))), h('span', {}, 'Y ', h('b', {}, s.y.toFixed(3))), h('span', {}, 'Z ', h('b', {}, s.z.toFixed(3)))));
+  if (s.paused) card.append(h('div', { class: 'note m' }, 'Resume at the ShopBot laptop.'));
+  if (active) card.append(h('div', { class: 'btns' },
+    h('button', { class: 'warn', disabled: !s.running, onclick: async () => { if (await ask('Pause the ShopBot?', 'The cut pauses. Resume is pressed at the ShopBot laptop.', 'Pause')) act('/cut-api/pause', 'Pausing'); } }, 'Pause'),
+    h('button', { class: 'stop', onclick: async () => { if (await ask('Stop the ShopBot?', 'The cut stops now.', 'Stop')) act('/cut-api/stop', 'Stopping'); } }, 'Stop')));
+  return card;
+}
+
+// ---------- the laser engravers (office copy only) ----------
+let lasers = [];
+async function laserState() {
+  let list = [];
+  try { const r = await getJ('/burn-api/machines', 6000); list = (r && r.machines) || []; } catch (e) { list = []; }
+  lasers = await Promise.all(list.map(async (m) => {
+    if (!m.online) return { m, s: null };
+    try { const s = await getJ(`/burn-api/m/${encodeURIComponent(m.id)}/status`, 5000); return { m, s: s && s.ok !== false ? s : null }; } catch (e) { return { m, s: null }; }
+  }));
+}
+function laserCard({ m, s }) {
+  const head = (label, cls) => h('div', { class: 'head' }, h('i', { class: 'chip', style: `background:${m.color || '#f7c873'}` }), h('span', { class: 'name' }, m.name || 'Engraver'), h('span', { class: `pill ${cls}` }, label));
+  if (!s) return h('section', { class: 'card' }, head('Not answering', 'error'));
+  if (!s.connected) return h('section', { class: 'card' }, head('Not connected', 'error'));
+  const j = s.job || {}, active = j.running || j.paused;
+  const pct = j.lines ? Math.round(j.done / j.lines * 100) : 0;
+  const label = j.paused ? 'Paused' : j.running ? 'Burning' : s.state === 'Alarm' ? 'Alarm' : j.result ? j.result.replace(/\.$/, '') : s.state === 'Idle' ? 'Ready' : s.state;
+  const cls = s.state === 'Alarm' ? 'error' : j.paused ? 'paused' : j.running ? 'run' : 'ready';
+  const card = h('section', { class: 'card' }, head(label, cls));
+  if (j.name && (active || j.result)) {
+    const left = j.running && j.est > 0 ? Math.max(0, j.est - j.elapsed) : null;
+    card.append(h('div', { class: 'facts', style: 'margin-top:10px' }, h('div', { class: 'file' }, j.name)),
+      h('div', { class: `bar ${j.paused ? 'paused' : ''}` }, h('i', { style: `width:${pct}%` })),
+      h('div', { class: 'grid' }, h('div', {}, h('span', {}, 'Done'), `${pct}%`), h('div', {}, h('span', {}, active ? 'Left (about)' : 'Took'), active ? dur(left) : dur(j.elapsed))));
+  }
+  if (j.paused) card.append(h('div', { class: 'note m' }, `Resume at ${m.name}'s own computer.`));
+  if (active) {
+    const base = `/burn-api/m/${encodeURIComponent(m.id)}/`;
+    card.append(h('div', { class: 'btns' },
+      h('button', { class: 'warn', disabled: !j.running || j.paused, onclick: async () => { if (await ask(`Pause ${m.name}?`, 'The laser goes out and the head waits.', 'Pause')) act(base + 'pause', 'Pausing'); } }, 'Pause'),
+      h('button', { class: 'stop', onclick: async () => { if (await ask(`Stop ${m.name}?`, 'The laser goes out and the job is dropped.', 'Stop')) act(base + 'stop', 'Stopping'); } }, 'Stop')));
+  }
+  return card;
+}
+
+// ---------- the loop ----------
+// Each kind of machine is asked on its own, so a ShopBot that doesn't answer never holds up the printers.
+let pr = null, cutSeen = false, laserSeen = false, ready = false;
+const running = {};
+function once(key, fn) {   // one request of each kind at a time
+  if (running[key]) return; running[key] = true;
+  fn().catch(() => {}).finally(() => { running[key] = false; render(); });
+}
+async function printersNow() {
+  pr = await Promise.all(printers.map(async (p) => {
+    const r = await printerState(p);
+    const file = r.st?.print_stats?.filename || null;
+    if (!meta[p.id] || meta[p.id].file !== file) await loadMeta(p, file);
+    return r;
+  }));
+  $('live').className = 'live on';
+  $('foot').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`;
+}
+function poll() {
+  if (!ready) return;
+  once('printers', printersNow);
+  if (showCut) once('cut', async () => { await cutState(); cutSeen = true; });
+  once('lasers', async () => { await laserState(); laserSeen = true; });
+}
+function render() {
+  if (!$('veil').hidden) return;   // not while a confirm box is open
+  const cards = [];   // a machine that is working comes first
+  if (pr) printers.forEach((p, i) => cards.push({ n: printerCard(p, pr[i]), on: ['printing', 'paused'].includes(pr[i].st?.print_stats?.state) }));
+  if (showCut && cutSeen) cards.push({ n: cutCard(), on: !!(cut.st && (cut.st.running || cut.st.paused)) });
+  for (const l of lasers) cards.push({ n: laserCard(l), on: !!(l.s && l.s.job && (l.s.job.running || l.s.job.paused)) });
+  cards.sort((a, b) => b.on - a.on);
+  const done = pr && (!showCut || cutSeen) && laserSeen;
+  if (!cards.length) { $('cards').replaceChildren(h('div', { class: 'empty' }, done ? 'No machines on this copy of SnorbStudio.' : 'Looking for the machines…')); return; }
+  const live = cards.filter((c) => c.on).length;
+  $('cards').replaceChildren(...cards.map((c) => c.n));
+  document.title = live ? `${live} running · SnorbStudio` : 'SnorbStudio';
+}
+(async () => {
+  await discover(); ready = true; poll();
+  setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+})();
+</script>
+</body>
+</html>

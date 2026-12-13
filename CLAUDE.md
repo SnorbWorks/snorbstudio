@@ -101,6 +101,22 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   on the office copy: give its row `startsOn: 'office'`. The printer's STOP and status stay in
   the bar on the Pi even with SnorbPrint switched off.
 
+## Phone page
+
+- **A phone gets `web/m/index.html`** (owner, 2026-12-13: "from a phone you can't do any design
+  or CAD work"; all they want there is how a print or cut is going). The main page's first
+  script sends a phone there (shorter screen side < 600 px and a touch pointer; tablets and
+  computers stay). Its **Full site** link sets `sessionStorage studio.fullsite` so the main
+  page lets that visit through; the next visit is the phone page again.
+- One card per machine, working ones first, every 2 s: each printer (Moonraker HTTP under its
+  prefix: progress, time left, finish time, layer, temperatures, thumbnail), the ShopBot
+  (`/cut-api/status` + `/cut-api/job`) and the engravers (`/burn-api/machines`, office copy only).
+  Each kind is asked on its own, so one that doesn't answer never holds up the others.
+- Controls, each behind a confirm box: Pause / Resume / Cancel a print; Pause / Stop a cut or a
+  burn. Resuming a cut or a burn stays at the machine (the owner's safety rule).
+- Self-contained like `web/cut/index.html` (plain JS, no build). The ShopBot's progress uses a
+  trimmed copy of that page's `parseJob` / `track` / `doneTime`: change them together.
+
 ## Owner preferences
 
 - Plain, everyday language in the UI and in explanations.

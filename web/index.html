@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+// A phone gets the phone page (m/: what every machine is doing). Its "Full site" link comes
+// back here for this visit only. A tablet or a computer stays here.
+(function () {
+  try {
+    if (sessionStorage.getItem('studio.fullsite') === '1') return;
+    var phone = Math.min(screen.width, screen.height) < 600 && matchMedia('(pointer: coarse)').matches;
+    if (phone) location.replace('m/');
+  } catch (e) { /* stay */ }
+})();
+</script>
 <title>SnorbStudio</title>
 <link rel="icon" type="image/png" href="img/snorb-64.png">
 <link rel="apple-touch-icon" href="img/snorb-180.png">
