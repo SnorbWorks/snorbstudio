@@ -118,6 +118,16 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   isn't asked at all. An app switched off in the copy's Settings doesn't show either.
 - Controls, each behind a confirm box: Pause / Resume / Cancel a print; Pause / Stop a cut or a
   burn. Resuming a cut or a burn stays at the machine (the owner's safety rule).
+- **A printer's own page** (owner, 2026-12-13): tap its card (`#p/<id>`; the ‹ arrow or the
+  phone's back gesture returns). Its status card with Pause / Resume / Cancel, then Heat (nozzle
+  and bed targets, a filament to heat for, Cool down), Filament (Load / Unload at the picked
+  filament's temperature, +10 / +50 / −10 mm) and Move (steps 0.1–50 mm, X/Y/Z pad, ⌂ = G28,
+  Home X Y, Home Z, Motors off). Same G-code as the full site's Control page
+  (`web/js/control.js`), sent to `<prefix>/printer/gcode/script`. Moving is off while a print
+  runs or is paused; heat presets and filament are off while printing (allowed when paused).
+  The picked filament is kept per printer in the phone (`studio.m.material.printer-<id>`),
+  starting from the printer's own Prepare choice. A tube printer gets a note that Load/Unload
+  only move ~7 cm (the macros are written for direct drive).
 - Self-contained like `web/cut/index.html` (plain JS, no build). The ShopBot's progress uses a
   trimmed copy of that page's `parseJob` / `track` / `doneTime`: change them together.
 

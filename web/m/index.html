@@ -39,6 +39,7 @@ header .live { width: 9px; height: 9px; border-radius: 50%; background: var(--mu
 header .live.on { background: var(--ok); }
 header a { color: var(--accent); text-decoration: none; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; }
 main { padding: 12px; display: grid; gap: 12px; max-width: 640px; margin: 0 auto; }
+main[hidden], .note[hidden] { display: none; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
 .head { display: flex; align-items: center; gap: 8px; }
 .head .name { font-weight: 650; font-size: 17px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -92,17 +93,39 @@ header .gear { font: inherit; font-size: 20px; line-height: 1; color: var(--acce
 .rows input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
 .rows input:checked { background: var(--accent); }
 .rows input:checked::after { transform: translateX(18px); background: #fff; }
+/* a printer's own page (tap its card) */
+.card.tap { cursor: pointer; }
+.card.tap .head::after { content: '›'; color: var(--muted); font-size: 24px; line-height: 1; margin-left: 2px; }
+header .back { font: inherit; font-size: 30px; line-height: 1; color: var(--accent); background: none; border: 0; padding: 0 6px 4px 0; }
+header .back[hidden], header img[hidden], header .gear[hidden] { display: none; }
+.sec { font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.trow { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.trow .lab { flex: 1; } .trow .lab b { font-size: 18px; }
+.trow input { width: 76px; font: inherit; padding: 9px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: center; }
+.small-btn { font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); }
+.small-btn:disabled { opacity: .4; }
+.chips { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 2px; }
+.chips button { flex: none; font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card2); color: var(--muted); }
+.chips button.on { background: var(--accent); color: #2a1030; border-color: var(--accent); font-weight: 600; }
+.btns.wrap { flex-wrap: wrap; } .btns.wrap button { flex: 1 1 30%; }
+.pad { display: grid; grid-template-columns: repeat(3, 1fr) 14px 1fr; gap: 8px; margin-top: 12px; }
+.pad button { font: inherit; font-weight: 700; padding: 14px 0; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); color: var(--text); }
+.pad button.home { color: var(--accent); font-size: 20px; }
+.pad button:disabled { opacity: .35; }
+.pos { margin-top: 10px; font-size: 14px; color: var(--muted); } .pos b { color: var(--text); }
 </style>
 </head>
 <body>
 <header>
-  <img src="../img/snorb.png" alt="">
-  <h1>SnorbStudio</h1>
+  <button class="back" id="back" hidden aria-label="Back">&#8249;</button>
+  <img src="../img/snorb.png" alt="" id="logo">
+  <h1 id="title">SnorbStudio</h1>
   <i class="live" id="live" title="Updating"></i>
   <button class="gear" id="gear" title="Which machines this phone shows" aria-label="Settings">&#9881;</button>
   <a href="../" id="full">Full site</a>
 </header>
 <main id="cards"><div class="empty">Looking for the machines…</div></main>
+<main id="detail" hidden></main>
 <footer id="foot"></footer>
 <div class="veil" id="veil" hidden><div class="sheet">
   <h2 id="ask-t"></h2><p id="ask-p"></p>
@@ -189,7 +212,7 @@ async function discover() {
 
 // ---------- printers (Moonraker) ----------
 const meta = {};   // per printer: { file, est, thumb }
-const QUERY = 'print_stats&virtual_sdcard=progress&display_status=progress,message&extruder=temperature,target&heater_bed=temperature,target&idle_timeout=state&gcode_move=gcode_position';
+const QUERY = 'print_stats&virtual_sdcard=progress&display_status=progress,message&extruder=temperature,target&heater_bed=temperature,target&idle_timeout=state&gcode_move=gcode_position&toolhead=homed_axes';
 async function printerState(p) {
   try {
     return { st: (await getJ(`${p.prefix}/printer/objects/query?${QUERY}`)).result.status };
@@ -432,8 +455,15 @@ function poll() {
 }
 function render() {
   if (!$('veil').hidden) return;   // not while a confirm box is open
+  if (view) return updateDetail();
   const cards = [];   // a machine that is working comes first
-  if (pr) printers.forEach((p, i) => shown(`printer:${p.id}`) && pr[i] && cards.push({ n: printerCard(p, pr[i]), on: ['printing', 'paused'].includes(pr[i].st?.print_stats?.state) }));
+  if (pr) printers.forEach((p, i) => {
+    if (!shown(`printer:${p.id}`) || !pr[i]) return;
+    const n = printerCard(p, pr[i]);   // tap a printer (not one of its buttons): its own page
+    n.classList.add('tap');
+    n.onclick = (e) => { if (!e.target.closest('button')) openPrinter(p.id); };
+    cards.push({ n, on: ['printing', 'paused'].includes(pr[i].st?.print_stats?.state) });
+  });
   if (showCut && shown('cut') && cutSeen) cards.push({ n: cutCard(), on: !!(cut.st && (cut.st.running || cut.st.paused)) });
   for (const l of lasers) cards.push({ n: laserCard(l), on: !!(l.s && l.s.job && (l.s.job.running || l.s.job.paused)) });
   cards.sort((a, b) => b.on - a.on);
@@ -446,6 +476,149 @@ function render() {
   $('cards').replaceChildren(...cards.map((c) => c.n));
   document.title = live ? `${live} running · SnorbStudio` : 'SnorbStudio';
 }
+// ---------- a printer's own page: heat, filament, move ----------
+// Tap a printer's card. The address becomes #p/<id> so the phone's own back gesture works too.
+// The commands are the ones the full site's Control page sends (web/js/control.js).
+let view = null, fromHome = false, D = null;
+const STEPS = [0.1, 1, 10, 50];
+function openPrinter(id) { fromHome = true; location.hash = `#p/${encodeURIComponent(id)}`; }
+function goHome() {
+  if (fromHome) { fromHome = false; history.back(); return; }
+  history.replaceState(null, '', location.pathname); route();
+}
+$('back').onclick = goHome;
+window.addEventListener('hashchange', route);
+function route() {
+  const m = location.hash.match(/^#p\/(.+)$/);
+  const p = m && printers.find((x) => x.id === decodeURIComponent(m[1]));
+  view = p ? p.id : null;
+  if (!view) fromHome = false;
+  $('cards').hidden = !!view; $('detail').hidden = !view;
+  $('back').hidden = !view; $('logo').hidden = !!view; $('gear').hidden = !!view;
+  $('title').textContent = p ? (p.name || 'Printer') : 'SnorbStudio';
+  if (p) buildDetail(p); else { D = null; render(); }
+  window.scrollTo(0, 0);
+}
+
+async function gcode(p, script, sent) {
+  if (sent) toast(sent);
+  try {
+    const r = await fetch(`${p.prefix}/printer/gcode/script`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ script }) });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); toast(j.error?.message || `The printer said no (${r.status}).`); return false; }
+    return true;
+  } catch (e) { toast('No answer from the printer.'); return false; } finally { poll(); }
+}
+
+const matKey = (p) => `studio.m.material.printer-${p.id}`;
+function buildDetail(p) {
+  const btn = (label, cls, fn) => h('button', { class: cls || '', onclick: fn }, label);
+  D = { p, mats: {}, mat: null, step: 10, feed: 'direct' };
+  const status = h('div', {});
+  // heat
+  const noz = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 280, placeholder: '°C' });
+  const bed = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 110, placeholder: '°C' });
+  const set = (heater, input) => {
+    const v = Math.round(+input.value);
+    if (input.value === '' || !(v >= 0)) return toast('Type a temperature first.');
+    input.blur();
+    gcode(p, `SET_HEATER_TEMPERATURE HEATER=${heater} TARGET=${v}`, v ? `${heater === 'extruder' ? 'Nozzle' : 'Bed'} heating to ${v}°` : 'Heater off');
+  };
+  const nozNow = h('b', {}, '–'), bedNow = h('b', {}, '–');
+  const chips = h('div', { class: 'chips' });
+  const heatFor = btn('Heat', 'go', () => {
+    const m = D.mats[D.mat]; if (!m) return toast('The filament list hasn\'t loaded.');
+    gcode(p, `SET_HEATER_TEMPERATURE HEATER=extruder TARGET=${m.temp}\nSET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=${m.bed}`, `Heating for ${m.label}: ${m.temp}° / ${m.bed}°`);
+  });
+  const cool = btn('Cool down', '', () => gcode(p, 'TURN_OFF_HEATERS', 'Heaters off'));
+  const heat = h('section', { class: 'card' }, h('div', { class: 'sec' }, 'Heat'),
+    h('div', { class: 'trow' }, h('span', { class: 'lab' }, 'Nozzle ', nozNow), noz, h('button', { class: 'small-btn', onclick: () => set('extruder', noz) }, 'Set')),
+    h('div', { class: 'trow' }, h('span', { class: 'lab' }, 'Bed ', bedNow), bed, h('button', { class: 'small-btn', onclick: () => set('heater_bed', bed) }, 'Set')),
+    chips, h('div', { class: 'btns' }, heatFor, cool));
+  // filament
+  const matTemp = () => D.mats[D.mat]?.temp || 210;
+  const load = btn('Load', 'go', async () => {
+    if (await ask('Load filament?', `Heats the nozzle to ${matTemp()}° and feeds about 7 cm through to the nozzle. Push the new filament into the extruder until the gears grab it first.`, 'Load')) gcode(p, `LOAD_FILAMENT TEMP=${matTemp()}`, 'Loading: heating up first');
+  });
+  const unload = btn('Unload', 'warn', async () => {
+    if (await ask('Unload filament?', `Heats the nozzle to ${matTemp()}° and backs the filament out of the extruder.`, 'Unload')) gcode(p, `UNLOAD_FILAMENT TEMP=${matTemp()}`, 'Unloading: heating up first');
+  });
+  const ext = (mm) => btn(mm > 0 ? `+${mm} mm` : `${mm} mm`, '', () => {
+    const t = D.st?.extruder?.temperature || 0;
+    if (t < 175) return toast('Heat the nozzle first (at least 180°).');
+    gcode(p, `M83\nG1 E${mm} F${mm > 0 ? 300 : 1200}`, mm > 0 ? `Extruding ${mm} mm` : `Pulling back ${-mm} mm`);
+  });
+  const feedNote = h('div', { class: 'note m', hidden: true }, 'This printer feeds through a tube: Load and Unload only move about 7 cm. Use +50 mm until it flows.');
+  const extBtns = [ext(10), ext(50), ext(-10)];
+  const filament = h('section', { class: 'card' }, h('div', { class: 'sec' }, 'Filament'),
+    h('div', { class: 'm', style: 'font-size:14px' }, 'Uses the filament picked under Heat.'),
+    h('div', { class: 'btns' }, load, unload), h('div', { class: 'btns' }, ...extBtns), feedNote);
+  // move
+  const steps = h('div', { class: 'chips' }, ...STEPS.map((v) => h('button', { 'data-step': v, onclick: () => { D.step = v; mark(); } }, `${v} mm`)));
+  const mark = () => steps.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.step === D.step));
+  const jog = (axis, sign) => {
+    const homed = D.st?.toolhead?.homed_axes || '';
+    if (!homed.includes(axis.toLowerCase())) return toast(`Home ${axis} first so the printer knows where it is.`);
+    gcode(p, `G91\nG1 ${axis}${sign * D.step} F${axis === 'Z' ? 600 : 6000}\nG90`);
+  };
+  const J = (label, axis, sign) => h('button', { onclick: () => jog(axis, sign) }, label);
+  const E = () => h('span', {});
+  const pad = h('div', { class: 'pad' },
+    E(), J('Y+', 'Y', 1), E(), E(), J('Z+', 'Z', 1),
+    J('X−', 'X', -1), h('button', { class: 'home', title: 'Home all', onclick: () => gcode(p, 'G28', 'Homing') }, '⌂'), J('X+', 'X', 1), E(), h('span', {}),
+    E(), J('Y−', 'Y', -1), E(), E(), J('Z−', 'Z', -1));
+  const pos = h('div', { class: 'pos' });
+  const homeXY = btn('Home X Y', '', () => gcode(p, 'G28 X Y', 'Homing X and Y'));
+  const homeZ = btn('Home Z', '', () => gcode(p, 'G28 Z', 'Homing Z'));
+  const off = btn('Motors off', '', () => gcode(p, 'M84', 'Motors off: the axes move by hand now'));
+  const moveNote = h('div', { class: 'note m' });
+  const move = h('section', { class: 'card' }, h('div', { class: 'sec' }, 'Move'), steps, pad, pos, h('div', { class: 'btns' }, homeXY, homeZ, off), moveNote);
+  mark();
+  Object.assign(D, { status, noz, bed, nozNow, bedNow, chips, heatFor, cool, load, unload, extBtns, feedNote, pad, pos, homeXY, homeZ, off, moveNote });
+  $('detail').replaceChildren(status, heat, filament, move);
+  // the filament list and this printer's own setup (which filament it is set for, tube or not)
+  fetch(`/studio-api/info?printer=${encodeURIComponent(p.id)}`, { cache: 'no-store' }).then((r) => r.json()).then((info) => {
+    if (!D || D.p !== p) return;
+    D.mats = info.materials || {}; D.feed = info.feed || 'direct';
+    let pick = null; try { pick = localStorage.getItem(matKey(p)); } catch (e) { /* none */ }
+    D.mat = D.mats[pick] ? pick : D.mats[info.material] ? info.material : Object.keys(D.mats)[0];
+    chips.replaceChildren(...Object.entries(D.mats).map(([k, m]) => h('button', { 'data-mat': k, onclick: () => {
+      D.mat = k; try { localStorage.setItem(matKey(p), k); } catch (e) { /* ignore */ } paintMats();
+    } }, m.label.split(' / ')[0])));
+    paintMats(); updateDetail();
+  }).catch(() => {});
+  updateDetail();
+}
+function paintMats() {
+  D.chips.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.mat === D.mat));
+  const m = D.mats[D.mat];
+  D.heatFor.textContent = m ? `Heat for ${m.label.split(' / ')[0]} (${m.temp}° / ${m.bed}°)` : 'Heat';
+}
+function updateDetail() {
+  if (!D) return;
+  const p = D.p, i = printers.indexOf(p), r = pr && pr[i];
+  if (!r) return;
+  D.st = r.st || null;
+  const card = printerCard(p, r);
+  D.status.replaceChildren(card);
+  const ok = !!r.st, state = r.st?.print_stats?.state;
+  const printing = state === 'printing', busy = printing || state === 'paused';
+  D.nozNow.textContent = temp(r.st?.extruder); D.bedNow.textContent = temp(r.st?.heater_bed);
+  D.heatFor.disabled = D.cool.disabled = !ok || printing;
+  D.load.disabled = D.unload.disabled = !ok || printing;
+  D.extBtns.forEach((b) => { b.disabled = !ok || printing; });
+  D.feedNote.hidden = D.feed !== 'bowden';
+  const canMove = ok && !busy;
+  D.pad.querySelectorAll('button').forEach((b) => { b.disabled = !canMove; });
+  D.homeXY.disabled = D.homeZ.disabled = D.off.disabled = !canMove;
+  const homed = r.st?.toolhead?.homed_axes || '';
+  const at = r.st?.gcode_move?.gcode_position;
+  D.pos.replaceChildren(...(at ? ['X ', h('b', {}, at[0].toFixed(1)), '   Y ', h('b', {}, at[1].toFixed(1)), '   Z ', h('b', {}, at[2].toFixed(2))] : ['–']),
+    homed.length === 3 ? '' : `   ·  homed: ${homed ? homed.toUpperCase() : 'none'}`);
+  D.moveNote.textContent = !ok ? 'The printer isn\'t answering.' : busy ? 'Moving is off while a print is running or paused.' : homed.length < 3 ? 'Home it (⌂) before using the arrows.' : '';
+  D.moveNote.hidden = !D.moveNote.textContent;
+  if (printing) { D.feedNote.hidden = true; }
+}
+
 // ---------- the gear ----------
 function openPrefs() {
   const rows = [];
@@ -468,7 +641,7 @@ $('prefs-done').onclick = closePrefs;
 $('prefs').onclick = (e) => { if (e.target === $('prefs')) closePrefs(); };
 
 (async () => {
-  await discover(); ready = true; poll();
+  await discover(); ready = true; route(); poll();
   setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 })();
