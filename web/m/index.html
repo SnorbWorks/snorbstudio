@@ -81,6 +81,17 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 
 .sheet h2 { margin: 0 0 6px; font-size: 18px; } .sheet p { margin: 0 0 4px; color: var(--muted); }
 .toast { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; z-index: 11; }
 .toast[hidden] { display: none; }
+/* the gear: which machines this phone shows */
+header .gear { font: inherit; font-size: 20px; line-height: 1; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 999px; width: 34px; height: 32px; padding: 0; }
+.rows { margin: 12px 0 4px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.rows label { display: flex; align-items: center; gap: 10px; padding: 13px 14px; background: var(--card); border-top: 1px solid var(--line); }
+.rows label:first-child { border-top: 0; }
+.rows label span { flex: 1; }
+.rows label small { display: block; color: var(--muted); font-size: 12px; }
+.rows input { appearance: none; -webkit-appearance: none; width: 46px; height: 28px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); position: relative; margin: 0; flex: none; transition: background .2s; }
+.rows input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
+.rows input:checked { background: var(--accent); }
+.rows input:checked::after { transform: translateX(18px); background: #fff; }
 </style>
 </head>
 <body>
@@ -88,6 +99,7 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 
   <img src="../img/snorb.png" alt="">
   <h1>SnorbStudio</h1>
   <i class="live" id="live" title="Updating"></i>
+  <button class="gear" id="gear" title="Which machines this phone shows" aria-label="Settings">&#9881;</button>
   <a href="../" id="full">Full site</a>
 </header>
 <main id="cards"><div class="empty">Looking for the machines…</div></main>
@@ -95,6 +107,11 @@ footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 
 <div class="veil" id="veil" hidden><div class="sheet">
   <h2 id="ask-t"></h2><p id="ask-p"></p>
   <div class="btns"><button id="ask-no">Back</button><button id="ask-yes" class="stop"></button></div>
+</div></div>
+<div class="veil" id="prefs" hidden><div class="sheet">
+  <h2>Show on this phone</h2><p>Hidden machines aren't checked at all. Only this phone changes.</p>
+  <div class="rows" id="prefs-rows"></div>
+  <div class="btns"><button id="prefs-done">Done</button></div>
 </div></div>
 <div class="toast" id="toast" hidden></div>
 <script>
@@ -159,6 +176,11 @@ try { sessionStorage.removeItem('studio.fullsite'); } catch (e) { /* ignore */ }
 
 // ---------- what this copy of SnorbStudio has ----------
 let printers = [], showCut = true;
+// What this phone hides (the gear): 'printer:<id>', 'cut', 'laser:<id>'. Kept in this browser only.
+const HIDE_KEY = 'studio.m.hidden';
+let hidden = new Set();
+try { hidden = new Set(JSON.parse(localStorage.getItem(HIDE_KEY) || '[]')); } catch (e) { /* none */ }
+const shown = (k) => !hidden.has(k);
 async function discover() {
   try { const l = await getJ('/studio-api/printers'); printers = Array.isArray(l) ? l : []; } catch (e) { printers = []; }   // the office copy has none
   printers.forEach((p, i) => { p.prefix = p.prefix || ''; p.color = p.color || COLORS[i % COLORS.length]; });
@@ -349,11 +371,12 @@ function cutCard() {
 }
 
 // ---------- the laser engravers (office copy only) ----------
-let lasers = [];
+let lasers = [], laserList = [];
 async function laserState() {
   let list = [];
   try { const r = await getJ('/burn-api/machines', 6000); list = (r && r.machines) || []; } catch (e) { list = []; }
-  lasers = await Promise.all(list.map(async (m) => {
+  laserList = list;
+  lasers = await Promise.all(list.filter((m) => shown(`laser:${m.id}`)).map(async (m) => {
     if (!m.online) return { m, s: null };
     try { const s = await getJ(`/burn-api/m/${encodeURIComponent(m.id)}/status`, 5000); return { m, s: s && s.ok !== false ? s : null }; } catch (e) { return { m, s: null }; }
   }));
@@ -404,22 +427,46 @@ async function printersNow() {
 function poll() {
   if (!ready) return;
   once('printers', printersNow);
-  if (showCut) once('cut', async () => { await cutState(); cutSeen = true; });
+  if (showCut && shown('cut')) once('cut', async () => { await cutState(); cutSeen = true; });
   once('lasers', async () => { await laserState(); laserSeen = true; });
 }
 function render() {
   if (!$('veil').hidden) return;   // not while a confirm box is open
   const cards = [];   // a machine that is working comes first
-  if (pr) printers.forEach((p, i) => cards.push({ n: printerCard(p, pr[i]), on: ['printing', 'paused'].includes(pr[i].st?.print_stats?.state) }));
-  if (showCut && cutSeen) cards.push({ n: cutCard(), on: !!(cut.st && (cut.st.running || cut.st.paused)) });
+  if (pr) printers.forEach((p, i) => shown(`printer:${p.id}`) && pr[i] && cards.push({ n: printerCard(p, pr[i]), on: ['printing', 'paused'].includes(pr[i].st?.print_stats?.state) }));
+  if (showCut && shown('cut') && cutSeen) cards.push({ n: cutCard(), on: !!(cut.st && (cut.st.running || cut.st.paused)) });
   for (const l of lasers) cards.push({ n: laserCard(l), on: !!(l.s && l.s.job && (l.s.job.running || l.s.job.paused)) });
   cards.sort((a, b) => b.on - a.on);
-  const done = pr && (!showCut || cutSeen) && laserSeen;
-  if (!cards.length) { $('cards').replaceChildren(h('div', { class: 'empty' }, done ? 'No machines on this copy of SnorbStudio.' : 'Looking for the machines…')); return; }
+  const done = pr && (!showCut || !shown('cut') || cutSeen) && laserSeen;
+  if (!cards.length) {
+    const msg = !done ? 'Looking for the machines…' : hidden.size ? 'Everything is hidden. Tap the gear to show a machine.' : 'No machines on this copy of SnorbStudio.';
+    $('cards').replaceChildren(h('div', { class: 'empty' }, msg)); document.title = 'SnorbStudio'; return;
+  }
   const live = cards.filter((c) => c.on).length;
   $('cards').replaceChildren(...cards.map((c) => c.n));
   document.title = live ? `${live} running · SnorbStudio` : 'SnorbStudio';
 }
+// ---------- the gear ----------
+function openPrefs() {
+  const rows = [];
+  for (const p of printers) rows.push([`printer:${p.id}`, p.name || 'Printer', 'Printer']);
+  if (showCut) rows.push(['cut', 'ShopBot', 'CNC router (SnorbCut)']);
+  for (const m of laserList) rows.push([`laser:${m.id}`, m.name || 'Engraver', 'Laser engraver']);
+  $('prefs-rows').replaceChildren(...(rows.length ? rows.map(([k, name, what]) => {
+    const box = h('input', { type: 'checkbox', checked: shown(k) });
+    box.onchange = () => {
+      if (box.checked) hidden.delete(k); else hidden.add(k);
+      try { localStorage.setItem(HIDE_KEY, JSON.stringify([...hidden])); } catch (e) { /* ignore */ }
+    };
+    return h('label', {}, h('span', {}, name, h('small', {}, what)), box);
+  }) : [h('label', {}, h('span', {}, 'No machines found yet.'))]));
+  $('prefs').hidden = false;
+}
+function closePrefs() { $('prefs').hidden = true; render(); poll(); }
+$('gear').onclick = openPrefs;
+$('prefs-done').onclick = closePrefs;
+$('prefs').onclick = (e) => { if (e.target === $('prefs')) closePrefs(); };
+
 (async () => {
   await discover(); ready = true; poll();
   setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);

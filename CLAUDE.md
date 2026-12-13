@@ -112,6 +112,10 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   prefix: progress, time left, finish time, layer, temperatures, thumbnail), the ShopBot
   (`/cut-api/status` + `/cut-api/job`) and the engravers (`/burn-api/machines`, office copy only).
   Each kind is asked on its own, so one that doesn't answer never holds up the others.
+- **The gear** (owner, 2026-12-13: hide the ShopBot on the phone, it belongs to the office
+  copy): show/hide each printer, the ShopBot and each engraver. Kept in the phone's browser
+  (localStorage `studio.m.hidden`: `printer:<id>`, `cut`, `laser:<id>`); a hidden machine
+  isn't asked at all. An app switched off in the copy's Settings doesn't show either.
 - Controls, each behind a confirm box: Pause / Resume / Cancel a print; Pause / Stop a cut or a
   burn. Resuming a cut or a burn stays at the machine (the owner's safety rule).
 - Self-contained like `web/cut/index.html` (plain JS, no build). The ShopBot's progress uses a
