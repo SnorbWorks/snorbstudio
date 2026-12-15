@@ -43,6 +43,9 @@ export class Engravers {
   ports: string[] = [];
   trail: { a: P2; b: P2; on: boolean }[] = [];
   step = 10;
+  /** What was typed in the Go to boxes (kept while the panel redraws with each status; empty = where the head is). */
+  private goX = '';
+  private goY = '';
   private timer = 0;
   private last: P2 | null = null;
   private wasRunning = false;
@@ -127,6 +130,7 @@ export class Engravers {
     const e = this.list.find((m) => m.id === id) || null;
     const same = e && this.cur && e.id === this.cur.id;
     this.cur = e;
+    if (!same) { this.goX = ''; this.goY = ''; }      // another engraver: the Go to boxes start at its head
     if (remember && e) { try { localStorage.setItem(PICKED, e.id); } catch { /* ignore */ } }
     if (!same) { this.status = null; this.offline = ''; this.trail = []; this.last = null; this.wasRunning = false; this.fresh = true; this.view = 'design'; this.machine = { ...DEFAULT_MACHINE, ...(e ? { id: e.id, name: e.name, color: e.color } : {}) }; this.loadMachine(); }
     this.changed('list');
@@ -250,8 +254,11 @@ export class Engravers {
     }
     if (this.pressing) return;      // rebuilding now would swallow the click (it matters most for Stop)
     if (document.activeElement instanceof HTMLInputElement && host.contains(document.activeElement)) return;   // typing where to send the head
+    // on the Go button (Tab from Y lands there): redraw, then put the cursor back on the new one, so Return still sends
+    const onGo = document.activeElement instanceof HTMLElement && host.contains(document.activeElement) && document.activeElement.id === 'bn-gobtn';
     if (this.view === 'monitor' && this.cur && this.status) this.renderMonitor(host); else this.renderOne(host);
     this.renderOthers(host);
+    if (onGo) host.querySelector<HTMLButtonElement>('#bn-gobtn:not(:disabled)')?.focus();
     const key = this.list.map((e) => e.id + this.brief(this.statusOf(e)).text + (e.id === this.cur?.id)).join('|');
     if (key !== this.pickerKey) { this.pickerKey = key; this.changed('picker'); }
   }
@@ -306,23 +313,42 @@ export class Engravers {
     }
     host.append(box);
   }
-  /** Where the head is. On the engraver's own computer these are boxes: type a spot and press Return to send the head there. */
+  /** Where the head is (typing a spot to go to is in the controls, by Frame). */
   private posBox(): HTMLElement {
-    const s = this.status, tip = "Where the head is, counted from the engraver's zero corner (mm)";
+    const s = this.status;
     if (!s || !s.connected) return h('span', { class: 'bn-pos' });
-    if (!this.local) return h('span', { class: 'bn-pos', title: tip }, `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}`);
-    const can = s.state === 'Idle' && !s.job.running;
-    const box = (v: number) => h('input', { class: 'bn-go', value: v.toFixed(1), inputmode: 'decimal', disabled: !can }) as HTMLInputElement;
-    const x = box(s.x), y = box(s.y);
-    const go = () => {
-      const vx = parseFloat(x.value.replace(',', '.')), vy = parseFloat(y.value.replace(',', '.'));
-      if (isFinite(vx) && isFinite(vy) && (Math.abs(vx - s.x) > 0.04 || Math.abs(vy - s.y) > 0.04)) this.act(`move?x=${vx}&y=${vy}`);
-    };
-    for (const i of [x, y]) {
+    return h('span', { class: 'bn-pos', title: "Where the head is, counted from the engraver's zero corner (mm)" }, `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}`);
+  }
+  /** Go to: type X, Tab, type Y, Tab lands on Go, Return sends the head there (owner, 2026-12-15).
+   *  Only on the engraver's own computer, and the bridge refuses it from anywhere else too. */
+  private goRow(on: boolean, tipOff: string): HTMLElement {
+    const s = this.status!;
+    const tip = "Type a spot (mm, counted from the engraver's zero corner), Tab to Go and press Return";
+    const box = (axis: 'x' | 'y') => {
+      const typed = axis === 'x' ? this.goX : this.goY;
+      const i = h('input', { class: 'bn-go', id: `bn-go${axis}`, inputmode: 'decimal', value: typed || (axis === 'x' ? s.x : s.y).toFixed(1), disabled: !on, title: on ? tip : tipOff }) as HTMLInputElement;
       i.addEventListener('focus', () => i.select());
-      i.addEventListener('keydown', (ev) => { const k = (ev as KeyboardEvent).key; if (k === 'Enter') { go(); i.blur(); } else if (k === 'Escape') { i.value = (i === x ? s.x : s.y).toFixed(1); i.blur(); } });
-    }
-    return h('span', { class: 'bn-pos', title: `${tip}. Type a spot and press Return to send the head there.` }, 'X', x, 'Y', y);
+      i.addEventListener('input', () => { if (axis === 'x') this.goX = i.value; else this.goY = i.value; });
+      i.addEventListener('keydown', (ev) => {
+        const k = (ev as KeyboardEvent).key;
+        if (k === 'Escape') { if (axis === 'x') this.goX = ''; else this.goY = ''; i.value = (axis === 'x' ? s.x : s.y).toFixed(1); i.blur(); }
+        else if (k === 'Enter') {
+          ev.preventDefault();
+          // Return in X goes on to Y; in Y it sends the head
+          if (axis === 'x') { const y = i.parentElement?.parentElement?.querySelector<HTMLInputElement>('#bn-goy'); y?.focus(); } else send();
+        }
+      });
+      return i;
+    };
+    const x = box('x'), y = box('y');
+    const send = () => {
+      const vx = parseFloat(x.value.replace(',', '.')), vy = parseFloat(y.value.replace(',', '.'));
+      if (!isFinite(vx) || !isFinite(vy)) { this.say('Type a number in both X and Y.', 'err'); return; }
+      this.goX = x.value; this.goY = y.value;
+      this.act(`move?x=${vx}&y=${vy}`);
+    };
+    const go = h('button', { class: 'bn-b bn-gobtn', id: 'bn-gobtn', 'data-tabstop': '', disabled: !on, title: on ? 'Send the head to X, Y (laser off)' : tipOff, onclick: send }, 'Go');
+    return h('div', { class: 'bn-goto' }, h('label', {}, 'X', x), h('label', {}, 'Y', y), go);
   }
   async trace() {
     const paths = this.outline?.(this.traceEach) || [];
@@ -364,6 +390,7 @@ export class Engravers {
       ...[0.1, 1, 10, 50].map((v) => h('button', { class: this.step === v ? 'active' : '', onclick: () => { this.step = v; this.changed('status'); } }, `${v}`)));
     const side = h('div', { class: 'bn-side-btns' }, steps,
       m.homing ? null : btn('Set zero here', 'Call the spot the head is on zero (for an engraver with no homing switches: move the head to its zero corner first)', local && idle, () => this.act('zero')),
+      this.goRow(local && idle, local ? 'The head can be sent once the engraver is idle' : `Go to a spot. ${only}.`),
       btn('Frame', 'Trace the edge of the loaded job with the laser off, to check it sits where you want', local && idle && s.job.lines > 0, () => this.act('frame')),
       btn(s.firing ? 'Laser off' : 'Fire', `Light the laser faintly (${fmt(m.firePct)}%) to see where it points; it goes out by itself after 15 seconds`, local && (idle || s.firing), () => this.act(`fire?on=${s.firing ? 0 : 1}`), s.firing ? 'hot' : ''),
       s.state === 'Alarm' ? btn('Unlock', 'Clear the alarm', local, () => this.act('unlock'), 'warn') : null);

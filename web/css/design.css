@@ -528,6 +528,11 @@
 .bn-b.go:disabled, .bn-b.stop:disabled { background: var(--card); border-color: var(--line); color: var(--text); font-weight: 400; }
 .bn-pad .bn-b { padding: 0; }
 .bn-side-btns { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bn-goto { display: flex; align-items: center; gap: 6px; }
+.bn-goto label { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--muted); }
+.bn-goto .bn-go { width: 54px; padding: 4px 5px; }
+.bn-goto .bn-gobtn { flex: 1; min-width: 40px; }
+.bn-gobtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .bn-steps { align-self: stretch; }
 .bn-steps button { flex: 1; padding: 4px 0; font-size: 12px; }
 .bn-guide path { stroke-dasharray: 7 4; }

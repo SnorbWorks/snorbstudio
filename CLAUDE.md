@@ -426,6 +426,13 @@ run on Windows or a real laser.**
   picked reference dot of the selection's box, from the engraver's zero corner.
   Objects sharing `group` are picked, lined up and spaced as one. The sheet has
   rulers; grid lines at 1 / 10 / 50 / 100 mm, each darker (owner's choice).
+- **Go to** (owner, 2026-12-15): X and Y boxes and a Go button above Frame in
+  the controls (`goRow` in `machine.ts`). Type X, Tab, type Y, Tab lands on Go
+  (`data-tabstop`, see `web/js/tabnext.js`), Return sends the head. The panel
+  redraws with each status, so what was typed is kept (`goX`/`goY`) and the
+  cursor is put back on Go after a redraw. Only on the engraver's own computer
+  (greyed out elsewhere; the bridge refuses it too). The X / Y by the status
+  is now a plain readout.
 - **Library** (owner: apart from SnorbCAD's): two shelves, Designs
   (`/studio-api/burn`) and Templates (`/studio-api/burntemplates`). Save as…
   asks which.

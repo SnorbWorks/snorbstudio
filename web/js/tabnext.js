@@ -4,10 +4,11 @@
 // changes, so the box Tab was heading for is gone by the time it gets there. So: note which box comes
 // next, let the change happen, then put the cursor in that box (found again by its id, its field name,
 // or its place on the page) with its number selected, ready to type over. Buttons in between are
-// skipped: Tab is for going from number to number.
+// skipped (Tab is for going from number to number), except a button marked data-tabstop, such as
+// SnorbBurn's Go after its X and Y boxes: Tab lands on it and Return presses it.
 
 const TYPED = 'input:not([type]), input[type=text], input[type=number], input[type=search], input[type=email], input[type=url], input[type=tel], input[type=password]';
-const FIELD = `${TYPED}, select, textarea`;
+const FIELD = `${TYPED}, select, textarea, button[data-tabstop]`;
 
 function fields() {
   return [...document.querySelectorAll(FIELD)].filter((e) => !e.disabled && !e.readOnly && e.tabIndex >= 0
