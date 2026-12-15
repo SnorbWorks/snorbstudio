@@ -373,12 +373,15 @@ run on Windows or a real laser.**
   per-engraver **keep clear** margin (`edgeX`/`edgeY`): jobs and moves stay out
   of it and a job ends there instead of at 0,0. LightBurn leaves DTR off for
   them, so the bridge does too (`dtr` in machine.json).
-- Controls: the X/Y readout is two boxes at the engraver's own computer (type
-  a spot, Return sends the head there). **Trace outline** draws round the art
-  (whole art = one box; each object = its own edge) with the laser at the
-  test-fire power, never above 5%, in M4; the bridge checks it like a job
-  (`/burn-api/trace`, machine-only). Frame is the same idea, laser off, for
-  the loaded job.
+- Controls: **Trace outline** is the one check before a burn (owner,
+  2026-12-15: Frame and Trace outline were the same thing, and a frame with
+  the laser off shows nothing, so there is no Frame button). It draws round
+  what is on the sheet (selected, or everything; whole art = one box, each
+  object = its own edge) with the laser at the test-fire power, never above
+  5%, in M4, prepared or not; only with an empty sheet and a job loaded does
+  it go round that job. The bridge checks it like a job (`/burn-api/trace`,
+  machine-only). The bridge still has a `frame` action; the page no longer
+  uses it.
 - **Prepare / Start is one button** (owner's choice; there is no Send button).
   Prepare makes the job from the sheet and loads it (from anywhere); the page
   sends a fingerprint of the sheet as the job's `tag`, and while the loaded
@@ -426,7 +429,7 @@ run on Windows or a real laser.**
   picked reference dot of the selection's box, from the engraver's zero corner.
   Objects sharing `group` are picked, lined up and spaced as one. The sheet has
   rulers; grid lines at 1 / 10 / 50 / 100 mm, each darker (owner's choice).
-- **Go to** (owner, 2026-12-15): X and Y boxes and a Go button above Frame in
+- **Go to** (owner, 2026-12-15): X and Y boxes and a Go button above Fire in
   the controls (`goRow` in `machine.ts`). Type X, Tab, type Y, Tab lands on Go
   (`data-tabstop`, see `web/js/tabnext.js`), Return sends the head. The panel
   redraws with each status, so what was typed is kept (`goX`/`goY`) and the

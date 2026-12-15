@@ -313,13 +313,13 @@ export class Engravers {
     }
     host.append(box);
   }
-  /** Where the head is (typing a spot to go to is in the controls, by Frame). */
+  /** Where the head is (typing a spot to go to is in the controls: Go to). */
   private posBox(): HTMLElement {
     const s = this.status;
     if (!s || !s.connected) return h('span', { class: 'bn-pos' });
     return h('span', { class: 'bn-pos', title: "Where the head is, counted from the engraver's zero corner (mm)" }, `X ${s.x.toFixed(1)}  Y ${s.y.toFixed(1)}`);
   }
-  /** Go to: type X, Tab, type Y, Tab lands on Go, Return sends the head there (owner, 2026-12-15).
+  /** Go to (above Fire): type X, Tab, type Y, Tab lands on Go, Return sends the head there (owner, 2026-12-15).
    *  Only on the engraver's own computer, and the bridge refuses it from anywhere else too. */
   private goRow(on: boolean, tipOff: string): HTMLElement {
     const s = this.status!;
@@ -350,8 +350,13 @@ export class Engravers {
     const go = h('button', { class: 'bn-b bn-gobtn', id: 'bn-gobtn', 'data-tabstop': '', disabled: !on, title: on ? 'Send the head to X, Y (laser off)' : tipOff, onclick: send }, 'Go');
     return h('div', { class: 'bn-goto' }, h('label', {}, 'X', x), h('label', {}, 'Y', y), go);
   }
+  /** The one check before a burn (owner, 2026-12-15: Frame and Trace outline were the same thing, and a frame
+   *  with the laser off shows nothing): the laser faint, round what is on the sheet, whether it has been
+   *  prepared yet or not. Only with an empty sheet and a job already loaded does it go round that job. */
   async trace() {
-    const paths = this.outline?.(this.traceEach) || [];
+    let paths = this.outline?.(this.traceEach) || [];
+    const b = this.status?.job.box;
+    if (!paths.length && this.status && this.status.job.lines > 0 && b && b.length === 4) paths = [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]];
     if (!paths.length) { this.say('There is nothing on the sheet to trace.', 'err'); return; }
     await this.act('trace', paths.map((p) => p.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ')).join('\n'));
   }
@@ -391,12 +396,11 @@ export class Engravers {
     const side = h('div', { class: 'bn-side-btns' }, steps,
       m.homing ? null : btn('Set zero here', 'Call the spot the head is on zero (for an engraver with no homing switches: move the head to its zero corner first)', local && idle, () => this.act('zero')),
       this.goRow(local && idle, local ? 'The head can be sent once the engraver is idle' : `Go to a spot. ${only}.`),
-      btn('Frame', 'Trace the edge of the loaded job with the laser off, to check it sits where you want', local && idle && s.job.lines > 0, () => this.act('frame')),
       btn(s.firing ? 'Laser off' : 'Fire', `Light the laser faintly (${fmt(m.firePct)}%) to see where it points; it goes out by itself after 15 seconds`, local && (idle || s.firing), () => this.act(`fire?on=${s.firing ? 0 : 1}`), s.firing ? 'hot' : ''),
       s.state === 'Alarm' ? btn('Unlock', 'Clear the alarm', local, () => this.act('unlock'), 'warn') : null);
     host.append(h('div', { class: 'bn-move' }, pad, side));
     host.append(h('div', { class: 'bn-trace' },
-      btn('Trace outline', `Draw round the art with the laser faint (${fmt(Math.min(5, m.firePct))}%) to check where the burn will land: what is selected, or everything on the sheet if nothing is`, local && idle && s.laserMode, () => this.trace()),
+      btn('Trace outline', `Check where the burn will land before burning: the laser goes round the art faintly (${fmt(Math.min(5, m.firePct))}%), round what is selected, or everything on the sheet if nothing is. Prepared or not makes no difference`, local && idle && s.laserMode, () => this.trace()),
       h('div', { class: 'ds-seg', title: 'One box round all of it, or round each object in turn' },
         h('button', { class: this.traceEach ? '' : 'active', onclick: () => { this.traceEach = false; this.changed('status'); } }, 'Whole art'),
         h('button', { class: this.traceEach ? 'active' : '', onclick: () => { this.traceEach = true; this.changed('status'); } }, 'Each object'))));
