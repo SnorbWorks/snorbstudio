@@ -6,6 +6,8 @@ import { Chunk, Design, Layer, Mode, Obj, Outline, P2, Shade, box, boxOf, buildJ
 import { FONTS, loadPictures, picture, rasterise, textSpots, textLayout, textWidth, thumbnail, fontCss } from './raster.js';
 import { Engravers } from './machine.js';
 import { importDxf, importSvg } from '../cam/importers.js';
+import { folderShelf, type LibItem } from '../libfolders.js';
+import { popup as showMenu, type MenuItem } from '../menu.js';
 
 interface Studio { show?: (p: string) => void; onPage?: (fn: (p: string) => void) => void; page?: string }
 type Tool = 'select' | 'rect' | 'ellipse' | 'polygon' | 'line' | 'text' | 'zoom';
@@ -791,22 +793,8 @@ export function mount(root: HTMLElement, studio: Studio) {
     ['Centres evenly across', 'the outer two stay put', 'h', 'centre'], ['Centres evenly down', 'the outer two stay put', 'v', 'centre'],
     ['Equal gaps across', 'the same space between each', 'h', 'gap'], ['Equal gaps down', 'the same space between each', 'v', 'gap']];
 
-  /** A drop-down under a button. */
-  function popup(anchor: HTMLElement, items: ([string, string, () => void, boolean?] | null)[]) {
-    const was = root.querySelector('.bn-menu'); was?.remove();
-    if (was && (was as HTMLElement).dataset.for === anchor.id) return;
-    const m = el('div', { class: 'bn-menu', 'data-for': anchor.id });
-    for (const it of items) {
-      if (!it) { m.append(el('hr')); continue; }
-      const [label, key, fn, off] = it;
-      m.append(el('button', { disabled: !!off, onclick: () => { m.remove(); fn(); } }, el('span', {}, label), el('kbd', {}, key)));
-    }
-    const r = anchor.getBoundingClientRect(), rr = root.getBoundingClientRect();
-    m.style.left = `${r.left - rr.left}px`; m.style.top = `${r.bottom - rr.top + 4}px`;
-    root.append(m);
-    const close = (ev: Event) => { if (m.contains(ev.target as Node) || anchor.contains(ev.target as Node)) return; m.remove(); window.removeEventListener('pointerdown', close, true); };
-    window.addEventListener('pointerdown', close, true);
-  }
+  /** A drop-down under a button (menu.ts: the same menus as SnorbCAD's). */
+  const popup = (anchor: HTMLElement, items: MenuItem[]) => showMenu(root, anchor, items);
 
   /** The row under the bar: follows the tool and what is selected. */
   const HINTS: Record<Tool, string> = {
@@ -1205,7 +1193,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       try { const r = await fetch(`/studio-api/${shelf}`, { cache: 'no-store' }); items = (await r.json())[shelf] || []; }
       catch { body.replaceChildren(el('p', { class: 'ds-note ds-err' }, 'The library did not answer.')); return; }
       if (!items.length) { body.replaceChildren(el('p', { class: 'ds-note' }, shelf === 'burn' ? 'No designs saved yet. Use Save… to keep one here.' : 'No templates yet. Draw one, then use Save as… and pick Templates.')); return; }
-      const tiles = el('div', { class: 'ds-tiles' });
+      const tiles: LibItem[] = [];
       for (const it of items) {
         const pic = el('div', { class: 'ds-tile-pic' }, it.thumb ? el('img', { src: it.thumb, alt: '' }) : el('i', { class: 'ds-tile-none' }, 'no picture'));
         const main = el('button', { class: 'ds-tile-main', onclick: async () => {
@@ -1227,9 +1215,15 @@ export function mount(root: HTMLElement, studio: Studio) {
         } }, '✕');
         if (shelf === 'burntemplates') main.title = 'Place a copy on the sheet';
         const extra = shelf === 'burntemplates' ? [el('button', { class: 'ds-tile-edit', title: 'Open the template to change it', onclick: () => { m.remove(); editTemplate(it.name); } }, 'Edit')] : [];
-        tiles.append(el('div', { class: 'ds-tile' }, main, ...extra, delBtn));
+        tiles.push({ key: it.name, tile: el('div', { class: 'ds-tile' }, main, ...extra, delBtn) });
       }
-      body.replaceChildren(tiles);
+      const was = shelf;
+      body.replaceChildren(folderShelf({ store: shelf, items: tiles, what: shelf === 'burn' ? ['design', 'designs'] : ['template', 'templates'], onDelete: async (keys) => {
+        await Promise.all(keys.map((k) => fetch(`/studio-api/${was}/${encodeURIComponent(k)}.json`, { method: 'DELETE' })));
+        if (was === 'burntemplates') { for (const k of keys) delete tpls[k]; loadTemplates(true); }
+        if (savedAs && savedAs.shelf === was && keys.includes(savedAs.name)) savedAs = null;
+        fill();
+      } }));
     };
     fill();
   }

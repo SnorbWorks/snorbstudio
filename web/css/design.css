@@ -288,16 +288,7 @@
 .ds-tile-del:hover, .ds-tile-del.armed { color: #fff; background: var(--bad); border-color: var(--bad); }
 
 /* Export menu */
-.ds-export { position: relative; display: inline-flex; }
-.ds-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 280px; display: flex; flex-direction: column; gap: 2px; padding: 6px;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
-.ds-menu.hidden { display: none; }
-.ds-menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
-.ds-menu button:hover { background: var(--line); }
-.ds-menu button b { font-size: 13px; font-weight: 600; }
-.ds-menu button small { font-size: 11.5px; opacity: .7; }
-.ds-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 4px; border-top: 1px solid var(--line); margin-top: 2px; font-size: 12.5px; opacity: .9; }
-.ds-menu-row .ds-select { width: auto; }
 
 /* Printability check */
 .ds-check-dialog { width: 340px !important; max-height: calc(100vh - 160px); overflow: auto; }
@@ -550,7 +541,7 @@
 .bn-tplbar span { color: var(--muted); flex: 1; }
 .bn-tpl #bn-mfile { visibility: hidden; }
 .bn-tpl #bn-name { pointer-events: none; }
-.ds-tile-edit { position: absolute; left: 6px; top: 6px; background: var(--card2); border: 1px solid var(--line); color: var(--text); border-radius: 5px; font-size: 11px; padding: 2px 7px; cursor: pointer; }
+.ds-tile-edit { position: absolute; left: 36px; top: 9px; background: var(--card2); border: 1px solid var(--line); color: var(--text); border-radius: 5px; font-size: 11px; padding: 2px 7px; cursor: pointer; }
 .ds-tile-edit:hover { border-color: var(--accent); }
 .bn-mon .bn-left { visibility: hidden; }
 .bn-mon #bn-ctx, .bn-mon #bn-tool, .bn-mon #bn-tabs, .bn-mon #bn-panel, .bn-mon #bn-est { display: none; }
@@ -610,3 +601,34 @@
 .bn-corner button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 6px 4px; cursor: pointer; font-size: 12px; text-transform: capitalize; }
 .bn-corner button.active { background: var(--accent); border-color: var(--accent); color: #2b0f2e; font-weight: 600; }
 .bn-corner button:disabled { cursor: default; opacity: .7; }
+
+/* library folders (libfolders.ts): tick boxes, a batch bar, folder tiles, drag to move */
+.ds-fshelf { display: flex; flex-direction: column; gap: 8px; }
+.ds-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 30px; }
+.ds-fall { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.ds-fpath { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; min-width: 0; }
+.ds-fcrumb { background: none; border: 1px dashed transparent; border-radius: 6px; color: var(--accent); font: inherit; font-size: 13px; padding: 3px 7px; cursor: pointer; }
+.ds-fcrumb.here { color: var(--text); font-weight: 600; cursor: default; }
+.ds-fcrumb.drop { border-color: var(--accent); background: var(--card2); }
+.ds-fsep { color: var(--muted); font-size: 12px; }
+.ds-fname { font: inherit; font-size: 13px; padding: 4px 7px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); width: 170px; }
+.ds-tile-main .ds-fname { width: 100%; box-sizing: border-box; }
+.ds-fbatch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 9px; background: var(--card2); border: 1px solid var(--accent); }
+.ds-fbatch b { font-size: 13px; margin-right: 4px; }
+.ds-fbatch .btn.armed { background: var(--bad); color: #fff; border-color: var(--bad); }
+.ds-fbatch .ds-fmenu { position: absolute; margin-top: 4px; max-height: 320px; overflow: auto; }
+.ds-fbatch { position: relative; }
+.ds-fmenu { top: 100%; left: 120px; }
+.ds-fnote { margin: 0; color: var(--accent2); }
+.ds-tile-chk { position: absolute; top: 9px; left: 9px; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; background: rgba(255,255,255,.92); border: 1px solid #ccc; cursor: pointer; opacity: .55; transition: opacity .12s; }
+.ds-tile-chk input { margin: 0; width: 14px; height: 14px; cursor: pointer; accent-color: var(--accent); }
+.ds-ftile:hover .ds-tile-chk, .ds-ftile.ticked .ds-tile-chk, .ds-fshelf:has(.ticked) .ds-tile-chk { opacity: 1; }
+.ds-ftile.ticked .ds-tile-main { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.ds-fshelf .ds-ftile { touch-action: none; }
+.ds-fshelf.dragging, .ds-fshelf.dragging * { cursor: grabbing !important; user-select: none; }
+.ds-fghost { position: fixed; z-index: 1000; pointer-events: none; padding: 5px 10px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.4); white-space: nowrap; }
+.ds-ftile.drop .ds-tile-main { border-color: var(--accent); background: var(--card2); }
+.ds-folder-box { background: var(--card2); }
+.ds-folder-pic { width: 58% !important; height: 58% !important; }
+.ds-folder-pic path { fill: var(--accent); opacity: .75; stroke: none; vector-effect: none; }
+.ds-fren { left: 9px; }

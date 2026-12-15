@@ -141,6 +141,26 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   (Photoshop / Illustrator / InDesign shortcuts and feel).
 - **One name, one part**: a design `X.json` and a library `X.stl` are the
   same part; never let two files share a name.
+- **Menus like a desktop app** (owner, 2026-12-15: SnorbCAD should match
+  SnorbBurn, "much more industry standard"): both bars start with drop-down
+  menus (`design/src/menu.ts`, shared). SnorbCAD: File (new, open, close,
+  save, import SVG, export STL / DXF), Edit, Insert, View; Undo/Redo next to
+  them, the part name in the middle, Check and the Send buttons on the right,
+  and the hint / numbers row (`#ds-ctx`) on its own line below, as in SnorbBurn.
+- **Library folders** (owner, 2026-12-15; `design/src/libfolders.ts`): every
+  shelf of SnorbCAD's library (My parts, Models, Footprints, Components) and
+  SnorbBurn's (Designs, Templates), on the Pi and the office copy alike. A
+  tick box in each tile's top left corner; with some ticked, a bar offers
+  Move to, New folder from these, and Delete (clicking a tile then ticks it
+  instead of opening it). Tiles and folders drag onto a folder or a name in
+  the path above. Folders only group names: they live in `.folders` beside
+  each library (`/studio-api/folders/<library>`, `server/test_folders.py`)
+  and **nothing on disk moves**, so templates, linked copies and plates that
+  point at a name keep working. Removing a folder moves what was in it up a
+  level; it never deletes parts. Built-in footprints can go in folders
+  (as `builtin:<name>`) but not be deleted. The drag uses pointer events,
+  not the browser's drag and drop (works the same in Safari, and stays clear
+  of the pages' file-drop catchers).
 
 ## Two printers on one Pi (since 2026-12-06)
 

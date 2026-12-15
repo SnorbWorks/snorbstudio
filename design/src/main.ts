@@ -24,6 +24,8 @@ import { openFitDialog } from './fitdialog.js';
 import { readSvg, openSvgDialog, type SvgRead } from './svgdialog.js';
 import { openNewPartDialog, lastNewPart, type NewPart } from './newpartdialog.js';
 import { takesFit, fitPlate, bodyShape, BODY_NAMES, sketchLoops } from './model.js';
+import { folderShelf, type LibItem } from './libfolders.js';
+import { popup } from './menu.js';
 
 interface Studio {
   prepare: { addFiles(files: { name: string; buffer: ArrayBuffer }[]): Promise<void>; sendFromDesign?(file: { name: string; buffer: ArrayBuffer }): Promise<boolean> };
@@ -94,27 +96,27 @@ function toolGroup(name: string, list: typeof SHAPES): string {
 }
 
 const html = `
-<div class="ds-tools">
-  <div class="ds-ctx" id="ds-ctx"></div>
-  <span class="spacer"></span>
-  <span class="ds-busy hidden" id="ds-busy">Building…</span>
-  <div class="ds-seg">
-    <button id="ds-undo" title="Undo (⌘Z)">Undo</button>
-    <button id="ds-redo" title="Redo (⇧⌘Z)">Redo</button>
+<div class="ds-tools bn-tools">
+  <div class="bn-left">
+    <button class="btn sm ghost bn-mbtn" id="ds-mfile" title="New, Library, Save, Import, Export STL or DXF">File ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="ds-medit" title="Undo, Cut, Copy, Paste, Duplicate, Delete, Select all, Group">Edit ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="ds-minsert" title="A footprint (Pi, servo, bearing, LED, yours…), a component (linked copies) or an SVG drawing">Insert ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="ds-mview" title="Fit, zoom, hidden lines">View ▾</button>
+    <div class="ds-seg">
+      <button id="ds-undo" title="Undo (⌘Z)">Undo</button>
+      <button id="ds-redo" title="Redo (⇧⌘Z)">Redo</button>
+    </div>
   </div>
-  <button class="btn sm ghost" id="ds-fit" title="Fit the sheet (F)">Fit</button>
   <input class="ds-name" id="ds-name" title="Part name" spellcheck="false">
-  <button class="btn sm ghost" id="ds-new" title="Start a new part">New</button>
-  <button class="btn sm ghost" id="ds-close" title="Close this part (asks to save it first) and start a blank one">Close</button>
-  <button class="btn sm ghost" id="ds-open" title="Open a part: your saved parts (with pictures) and the printer's models, or a file">Library…</button>
-  <button class="btn sm ghost" id="ds-insert" title="Put a footprint (Pi, servo, bearing, LED, yours…) or a component (linked copies) into this part">Insert…</button>
-  <button class="btn sm ghost" id="ds-save" title="Save: in My parts on the printer, as a footprint, or as a file on this computer (⌘S saves it where it was saved)">Save…</button>
-  <span class="ds-export"><button class="btn sm ghost" id="ds-stl" title="Import an SVG drawing; download the STL, or a DXF drawing of a view">File ▾</button><div class="ds-menu hidden" id="ds-export-menu"></div></span>
+  <div class="bn-right">
+  <span class="ds-busy hidden" id="ds-busy">Building…</span>
   <button class="btn sm ghost" id="ds-check" title="Will it print? Looks for thin walls, steep overhangs, holes on their side and bits too small (it also runs on Send to Prepare / Library)">Check</button>
   <button class="btn sm ghost" id="ds-cam" title="Cut it on the ShopBot: lay it on a sheet in SnorbCAM">Send to SnorbCAM</button>
   <button class="btn sm ghost" id="ds-lib" title="Keep the STL in the model library on the Pi (Files tab)">Send to Library</button>
   <button class="btn sm primary" id="ds-send" title="Put it on the plate in Prepare">Send to Prepare</button>
+  </div>
 </div>
+<div class="ds-ctx bn-ctx" id="ds-ctx"></div>
 <div class="ds-body">
   <nav class="ds-toolbox" id="ds-tool">
     ${toolGroup('pick', PICKERS)}
@@ -517,7 +519,6 @@ export function mount(root: HTMLElement, studio: Studio) {
   ($('#ds-tool button[data-toggle="far"]') as HTMLButtonElement).onclick = toggleFar;
   $('#ds-undo').onclick = () => st.undo();
   $('#ds-redo').onclick = () => st.redo();
-  $('#ds-fit').onclick = () => sheet.fit();
   // the name this part was opened or last saved under (kept across reloads):
   // saving under it again is replacing this part, not taking another's name
   const SAVED_KEY = 'studio.design.savedAs';
@@ -758,8 +759,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
   renderTabs();
   setTimeout(() => { syncComponents(); }, 0);    // after mount: copies catch up with components changed elsewhere
-  $('#ds-new').onclick = () => startBlank('A new part.', true);
-  $('#ds-close').onclick = () => startBlank('Closed. Here is a blank part.');
+  const newPart = () => startBlank('A new part.', true);
+  const closePart = () => startBlank('Closed. Here is a blank part.');
   // ---------------------------------------------------------- library
   // ---------------------------------------------------------------- printability
   /** Wait for the part to finish building (so the check sees what's drawn now). */
@@ -1032,13 +1033,10 @@ export function mount(root: HTMLElement, studio: Studio) {
     inp.onchange = () => { const f = inp.files?.[0]; if (f) openFile(f); };
     inp.click();
   };
-  $('#ds-save').onclick = () => { saveAsk(); };
   // ---------------------------------------------------------- the library
   // Three shelves: parts saved on the printer (with a picture of each),
   // models from the printer's library (STL), and footprints to drop on.
   const LIB_SHELF = 'studio.design.libShelf';
-  $('#ds-open').onclick = () => libraryDialog('open');
-  $('#ds-insert').onclick = () => libraryDialog('insert');
   async function libraryDialog(mode: 'open' | 'insert') {
     let list: { name: string; modified: number; thumb?: string }[] = [];
     let lib: { name: string; size: number }[] = [];
@@ -1076,7 +1074,8 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (mode === 'open') fileBtn.onclick = () => { close(); pickFile(); }; else fileBtn.remove();
     box.addEventListener('pointerdown', (e) => { if (e.target === box) close(); });
     const tabs = card.querySelector('.ds-lib-tabs') as HTMLElement, body = card.querySelector('.ds-lib-body') as HTMLElement;
-    const shelves: [string, string][] = mode === 'open'
+    // counted afresh each time, so deleting some shows at once
+    const shelves = (): [string, string][] => mode === 'open'
       ? [['parts', `My parts (${list.length})`], ['models', `Models (${libOnly.length})`]]
       : [['footprints', `Footprints (${FOOTPRINTS.length + mine.length})`], ['components', `Components (${comps.length})`]];
 
@@ -1093,19 +1092,28 @@ export function mount(root: HTMLElement, studio: Studio) {
       if (extra) t.appendChild(extra);
       return t;
     };
+    const keyed = (key: string, t: HTMLElement, fixed = false) => { t.dataset.key = key; if (fixed) t.dataset.fixed = '1'; return t; };
     const show = (which: string) => {
       shelf = which;
       try { localStorage.setItem(`${LIB_SHELF}.${mode}`, which); } catch { /* fine */ }
-      tabs.replaceChildren(...shelves.map(([k, label]) => {
+      tabs.replaceChildren(...shelves().map(([k, label]) => {
         const b = document.createElement('button');
         b.textContent = label; b.classList.toggle('active', k === which);
         b.onclick = () => show(k);
         return b;
       }));
-      const grid = document.createElement('div');
-      grid.className = 'ds-tiles';
+      // every tile, by the name the library knows it by: folderShelf() sorts them into folders
+      const items: LibItem[] = [];
+      const grid = { appendChild: (t: HTMLElement) => { items.push({ key: t.dataset.key!, tile: t, fixed: t.dataset.fixed === '1' }); } };
       let note = '';
+      let store = 'designs', what: [string, string] = ['part', 'parts'];
+      let onDelete: ((keys: string[]) => Promise<void>) | undefined;
       if (which === 'parts') {
+        onDelete = async (keys) => {
+          await Promise.all(keys.map((k) => fetch(`${API}${encodeURIComponent(k)}.json`, { method: 'DELETE' })));
+          list = list.filter((x) => !keys.includes(x.name));
+          show('parts');
+        };
         note = listErr || (list.length ? 'Click one to open it.' : 'Nothing saved on the printer yet: Save puts the part here.');
         for (const d of list) {
           const del = document.createElement('button');
@@ -1119,18 +1127,25 @@ export function mount(root: HTMLElement, studio: Studio) {
             show('parts');
           };
           const pic = d.thumb ? `<img src="${d.thumb}" alt="">` : '<i class="ds-tile-none">no picture yet<br>(saved before pictures)</i>';
-          grid.appendChild(tile(d.name, new Date(d.modified * 1000).toLocaleDateString(), pic, async () => {
+          grid.appendChild(keyed(d.name, tile(d.name, new Date(d.modified * 1000).toLocaleDateString(), pic, async () => {
             close();
             try {
               const p = await (await fetch(`${API}${encodeURIComponent(d.name)}.json`)).json();
               await openInTab(p, d.name, `Opened “${d.name}”.`);
             } catch (e: any) { flash(`Couldn't open it: ${e.message}`); }
-          }, del));
+          }, del)));
         }
       } else if (which === 'models') {
         note = libOnly.length ? 'STL models from the printer’s library: one opens as the body, to add and cut shapes on.' : 'No other models in the printer’s library.';
-        for (const m of libOnly) grid.appendChild(tile(m.name, `${Math.round(m.size / 1024)} KB`, '<i class="ds-tile-none">STL</i>', () => { close(); openModel(m.name); }));
+        store = 'models'; what = ['model', 'models'];
+        for (const m of libOnly) grid.appendChild(keyed(m.name, tile(m.name, `${Math.round(m.size / 1024)} KB`, '<i class="ds-tile-none">STL</i>', () => { close(); openModel(m.name); })));
       } else if (which === 'components') {
+        store = 'components'; what = ['component', 'components'];
+        onDelete = async (keys) => {
+          await Promise.all(keys.map((k) => fetch(`${COMP_API}${encodeURIComponent(k)}.json`, { method: 'DELETE' })));
+          comps = comps.filter((x) => !keys.includes(x.name));
+          show('components');
+        };
         note = comps.length
           ? 'Click one to put a copy on the middle of this part. Copies stay linked: change one, then “Update every copy” in its panel, and the rest follow (here, and in other parts when they open).'
           : 'No components yet. Select some shapes, then Save… › Components: they become the first copy.';
@@ -1145,7 +1160,7 @@ export function mount(root: HTMLElement, studio: Studio) {
             show('components');
           };
           const n = copiesOf(st.p, def.name).length;
-          grid.appendChild(tile(def.name, `${def.note}${n ? ` · ${n} cop${n === 1 ? 'y' : 'ies'} here` : ''}`, footprintSvg(compFootprint(def)), () => {
+          grid.appendChild(keyed(def.name, tile(def.name, `${def.note}${n ? ` · ${n} cop${n === 1 ? 'y' : 'ies'} here` : ''}`, footprintSvg(compFootprint(def)), () => {
             close();
             let feats: Feature[] = [];
             st.change((p) => {
@@ -1157,9 +1172,15 @@ export function mount(root: HTMLElement, studio: Studio) {
             st.setTool('select');
             st.select(feats.map((f) => f.id));
             flash(`A copy of “${def.name}” on the ${VIEWS[onto].label.toLowerCase()} view: drag it into place. Double-click one of its shapes to change it, then Update every copy.`);
-          }, b));
+          }, b)));
         }
       } else {
+        store = 'footprints'; what = ['footprint', 'footprints'];
+        onDelete = async (keys) => {
+          await Promise.all(keys.map((k) => fetch(`${FP_API}${encodeURIComponent(k)}.json`, { method: 'DELETE' })));
+          mine = mine.filter((x) => !keys.includes(x.name));
+          show('footprints');
+        };
         note = 'Click one to drop it on the middle of this part (on the floor of a hollow box), then drag it where it goes. They are ordinary shapes: change or delete any of them. Sizes are the usual ones: check against your part. Save… › Footprints adds your own.';
         for (const fp of [...mine, ...FOOTPRINTS]) {
           let del: HTMLElement | undefined;
@@ -1175,7 +1196,8 @@ export function mount(root: HTMLElement, studio: Studio) {
             };
             del = b;
           }
-          grid.appendChild(tile(fp.name, fp.mine ? `Yours · ${fp.note}` : fp.note, footprintSvg(fp), () => {
+          // the built-in ones can go in folders too (by a name of their own), but can't be deleted
+          grid.appendChild(keyed(fp.mine ? fp.name : `builtin:${fp.name}`, tile(fp.name, fp.mine ? `Yours · ${fp.note}` : fp.note, footprintSvg(fp), () => {
             close();
             const feats = placeFootprint(fp, st.p, onto);
             if (feats.length > 1) { const g = newId(); for (const f of feats) f.group = g; }    // it moves as one; ⇧⌘G frees the shapes
@@ -1183,13 +1205,13 @@ export function mount(root: HTMLElement, studio: Studio) {
             st.setTool('select');
             st.select(feats.map((f) => f.id));
             flash(`${fp.name} on the ${VIEWS[onto].label.toLowerCase()} view: drag it into place (the group moves together).`);
-          }, del));
+          }, del), !fp.mine));
         }
       }
       const n = document.createElement('p'); n.className = 'ds-note'; n.textContent = note;
-      body.replaceChildren(n, grid);
+      body.replaceChildren(n, folderShelf({ store, items, what, onDelete }));
     };
-    show(shelves.some(([k]) => k === shelf) ? shelf : shelves[0][0]);
+    show(shelves().some(([k]) => k === shelf) ? shelf : shelves()[0][0]);
   }
 
   /** A footprint drawn small: its outlines from the top, cuts dark, standoffs light. */
@@ -1251,9 +1273,6 @@ export function mount(root: HTMLElement, studio: Studio) {
     importSvg(f);
   });
   // Export: the STL, or a flat DXF of one view (what the sheet draws there)
-  const exportMenu = $('#ds-export-menu');
-  const closeExport = () => { exportMenu.classList.add('hidden'); window.removeEventListener('pointerdown', outsideExport, true); };
-  const outsideExport = (e: Event) => { if (!(e.target as HTMLElement).closest('.ds-export')) closeExport(); };
   const dxfOf = (view: ViewName, hidden: boolean) => {
     const edges = st.built?.views[view];
     if (!edges) { flash('The drawing is still being worked out: try again in a moment.'); return; }
@@ -1261,28 +1280,44 @@ export function mount(root: HTMLElement, studio: Studio) {
     download(viewDxf(edges, { hidden }), 'application/dxf', `${stem} ${VIEWS[view].label.toLowerCase()}.dxf`);
     flash(`${VIEWS[view].label} view saved as a DXF in mm${hidden ? ', hidden lines dashed on their own layer' : ''}.`);
   };
-  $('#ds-stl').onclick = () => {
-    if (!exportMenu.classList.contains('hidden')) { closeExport(); return; }
+  // ---------------------------------------------------------- the menus (File, Edit, Insert, View), as in SnorbBurn
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  const VIEW_ORDER: ViewName[] = ['top', 'front', 'right', 'left', 'back', 'bottom'];
+  $('#ds-mfile').onclick = () => {
     const v = st.activeView, label = VIEWS[v].label;
-    exportMenu.innerHTML = '';
-    const item = (text: string, sub: string, run: () => void) => {
-      const b = document.createElement('button');
-      b.innerHTML = `<b>${text}</b><small>${sub}</small>`;
-      b.onclick = () => { closeExport(); run(); };
-      exportMenu.appendChild(b);
-    };
-    item('Import SVG…', 'Outlines from a drawing (Inkscape, Illustrator, a laser file) as shapes on a view. Or drop one on the sheet', pickSvg);
-    item('STL', 'The 3D part, for any slicer', async () => download(await getSTL(), 'model/stl', fileName()));
-    item(`DXF of the ${label} view`, 'Its outlines, flat, in mm: for a laser, the router or other CAD', () => dxfOf(v, false));
-    item(`DXF of the ${label} view + hidden lines`, 'Hidden lines dashed on their own layer', () => dxfOf(v, true));
-    const other = document.createElement('label');
-    other.className = 'ds-menu-row';
-    other.innerHTML = `<span>Another view</span><select class="ds-select">${(['top', 'front', 'right', 'left', 'back', 'bottom'] as ViewName[]).map((n) => `<option value="${n}" ${n === v ? 'selected' : ''}>${VIEWS[n].label}</option>`).join('')}</select>`;
-    (other.querySelector('select') as HTMLSelectElement).onchange = (e) => { closeExport(); dxfOf((e.target as HTMLSelectElement).value as ViewName, false); };
-    exportMenu.appendChild(other);
-    exportMenu.classList.remove('hidden');
-    window.addEventListener('pointerdown', outsideExport, true);
+    popup(root, $('#ds-mfile'), [
+      ['New part', '', newPart], ['Open from the library…', '', () => libraryDialog('open')], ['Open a file…', '.snorbcad', pickFile], ['Close', '', closePart], null,
+      ['Save', `${mod}S`, () => { quickSave(); }], ['Save as…', 'library, footprint, file', () => { saveAsk(); }], null,
+      ['Import SVG…', 'or drop one on the sheet', pickSvg], null,
+      ['Export STL', 'for any slicer', async () => download(await getSTL(), 'model/stl', fileName())],
+      [`Export DXF of the ${label} view`, 'flat, in mm', () => dxfOf(v, false)],
+      [`Export DXF of the ${label} view + hidden lines`, 'dashed, own layer', () => dxfOf(v, true)],
+      ['Export DXF of another view…', '', () => popup(root, $('#ds-mfile'), VIEW_ORDER.map((n) => [`DXF of the ${VIEWS[n].label} view`, n === v ? 'this one' : '', () => dxfOf(n, false)]))],
+    ]);
   };
+  const groupSel = () => { const n = st.group(); flash(n ? `Grouped ${n} shapes: a click picks them all, double-click picks one. ⇧⌘G ungroups.` : 'Select two or more shapes to group them.'); };
+  const ungroupSel = () => { const n = st.ungroup(); flash(n ? `Ungrouped${n > 1 ? ` ${n} groups` : ''}: the shapes are loose again.` : 'Nothing grouped is selected.'); };
+  $('#ds-medit').onclick = () => {
+    const none = !st.sels.length;
+    popup(root, $('#ds-medit'), [
+      ['Undo', `${mod}Z`, () => st.undo(), !st.canUndo], ['Redo', `⇧${mod}Z`, () => st.redo(), !st.canRedo], null,
+      ['Cut', `${mod}X`, () => { if (st.copy()) st.deleteSelected(); }, none],
+      ['Copy', `${mod}C`, () => { if (st.copy()) flash('Copied: ⌘V pastes here or in the other part tab'); }, none],
+      ['Paste', `${mod}V`, () => { if (st.paste(st.activeView)) sheet.relayout(); }],
+      ['Duplicate', `${mod}D`, () => { if (st.duplicate(st.activeView)) sheet.relayout(); }, none],
+      ['Delete', '⌫', () => { if (!sheet.deletePathPoint()) st.deleteSelected(); }, none], null,
+      ['Select all', `${mod}A`, () => st.select(st.p.features.filter(isShape).map((f) => f.id))], null,
+      ['Group', `${mod}G`, groupSel, st.sels.length < 2], ['Ungroup', `⇧${mod}G`, ungroupSel, none],
+    ]);
+  };
+  $('#ds-minsert').onclick = () => popup(root, $('#ds-minsert'), [
+    ['Footprint or component…', 'Pi, servo, bearing, yours', () => libraryDialog('insert')],
+    ['SVG drawing…', 'its outlines as shapes', pickSvg],
+  ]);
+  $('#ds-mview').onclick = () => popup(root, $('#ds-mview'), [
+    ['Fit the sheet', 'F', () => sheet.fit()], ['Zoom in', `${mod}+`, () => sheet.zoomBy(1.5)], ['Zoom out', `${mod}−`, () => sheet.zoomBy(1 / 1.5)], ['Actual size', `${mod}1`, () => sheet.zoomBy(100 / sheet.zoomPct)], null,
+    [st.viewOpts.hidden ? 'Hide hidden lines' : 'Show hidden lines', '⇧H', toggleHidden],
+  ]);
   $('#ds-send').onclick = async () => {
     const b = $('#ds-send') as HTMLButtonElement;
     if (!await runCheck('Send to Prepare')) return;

@@ -205,6 +205,65 @@ def save_printer_settings(printer_id, patch):
 # SnorbBurn keeps its own library, apart from SnorbCAD's: designs and templates
 BURN = os.path.join(HOME, "printer_data", "burn")
 BURN_TEMPLATES = os.path.join(HOME, "printer_data", "burn-templates")
+FOLDERS_FILE = ".folders"     # in each library's own folder; no .json ending, so lists never show it
+FOLDERS_MAX = 200_000
+
+
+def folders_dir(store):
+    """Where a library's folders are kept: the saved parts, models, footprints, components, CAM and
+    SnorbBurn shelves. None for anything else."""
+    if store == "models":
+        return MODELS
+    return STORES.get(store)
+
+
+def read_folders(store):
+    d = folders_dir(store)
+    try:
+        with open(os.path.join(d, FOLDERS_FILE)) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {"folders": data.get("folders") or [], "in": data.get("in") or {}}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"folders": [], "in": {}}
+
+
+def clean_folders(data):
+    """Folders only name things: nothing on disk moves, so links, templates and plates keep working.
+    Folders: id, name, parent (another folder's id or null). in: item name -> folder id."""
+    if not isinstance(data, dict):
+        raise ValueError("not a folder list")
+    out, ids = [], set()
+    for f in data.get("folders") or []:
+        if not isinstance(f, dict):
+            continue
+        fid, name = str(f.get("id") or "")[:40], str(f.get("name") or "").strip()[:80]
+        if not fid or not name or fid in ids:
+            continue
+        ids.add(fid)
+        par = f.get("parent")
+        out.append({"id": fid, "name": name, "parent": str(par)[:40] if par else None})
+    for f in out:                        # a parent that is gone (or itself) puts it at the top
+        if f["parent"] not in ids or f["parent"] == f["id"]:
+            f["parent"] = None
+    parent = {f["id"]: f["parent"] for f in out}
+    for f in out:                        # and a loop (a inside b inside a) is broken at the top too
+        seen, p = {f["id"]}, f["parent"]
+        while p:
+            if p in seen:
+                f["parent"] = None
+                parent[f["id"]] = None
+                break
+            seen.add(p)
+            p = parent.get(p)
+    where = {}
+    for k, v in (data.get("in") or {}).items():
+        if isinstance(k, str) and v in ids:
+            where[k[:200]] = v
+    return {"folders": out, "in": where}
+
+
 STORES = {"designs": DESIGNS, "footprints": FOOTPRINTS, "components": COMPONENTS, "cam": CAMJOBS,
           "burn": BURN, "burntemplates": BURN_TEMPLATES}
 
@@ -719,6 +778,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parts = self.route()
         try:
+            if len(parts) == 2 and parts[0] == "folders":
+                if not folders_dir(parts[1]):
+                    return self.error("not found", 404)
+                return self.send_json(read_folders(parts[1]))
             if parts == ["printers"]:
                 return self.send_json([{k: p.get(k) for k in ("id", "name", "prefix", "color")}
                                        for p in printers()])
@@ -816,6 +879,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         parts = self.route()
         try:
+            if len(parts) == 2 and parts[0] == "folders":
+                d = folders_dir(parts[1])
+                if not d:
+                    return self.error("not found", 404)
+                data = self.body()
+                if len(data) > FOLDERS_MAX:
+                    return self.error("too many folders")
+                try:
+                    tidy = clean_folders(json.loads(data or b"{}"))
+                except ValueError:
+                    return self.error("not a folder list")
+                os.makedirs(d, exist_ok=True)
+                path = os.path.join(d, FOLDERS_FILE)
+                with open(path + ".part", "w") as f:
+                    json.dump(tidy, f)
+                os.replace(path + ".part", path)
+                return self.send_json(tidy)
             if len(parts) == 2 and parts[0] == "printer-settings":
                 try:
                     patch = json.loads(self.body() or b"{}")
