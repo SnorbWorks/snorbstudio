@@ -147,6 +147,15 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   save, import SVG, export STL / DXF), Edit, Insert, View; Undo/Redo next to
   them, the part name in the middle, Check and the Send buttons on the right,
   and the hint / numbers row (`#ds-ctx`) on its own line below, as in SnorbBurn.
+- **Tab goes to the next typing box** (owner, 2026-12-15: "click in the X
+  field, make a change, press tab and have it put me in the Y field"):
+  `web/js/tabnext.js`, on for the whole page (SnorbCAD, CAM, Burn, Print).
+  Number boxes rebuild their panel on change, which used to throw the cursor
+  out; the helper notes the next box, lets the change run, then puts the
+  cursor there (by id, `data-f` or place) with the number selected. It skips
+  buttons and tick boxes, stays inside a dialog, and leaves the first and last
+  box to the browser. SnorbCut (its own page in a frame) never rebuilds its
+  boxes, so plain Tab already works there.
 - **Library folders** (owner, 2026-12-15; `design/src/libfolders.ts`): every
   shelf of SnorbCAD's library (My parts, Models, Footprints, Components) and
   SnorbBurn's (Designs, Templates), on the Pi and the office copy alike. A

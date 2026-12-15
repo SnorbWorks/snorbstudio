@@ -9,6 +9,7 @@ import { initControl } from './control.js';
 import { initFiles } from './files.js';
 import { initMaint, restartFirmware, restartService } from './maint.js';
 import { initSettings } from './settings.js';
+import { initTabNext } from './tabnext.js';
 
 const pageListeners = [];
 // Which app each page belongs to (the tabs in the bar); an app's own pages sit in a row under it.
@@ -191,6 +192,7 @@ export function friendlyKlippy() {
 // --------------------------------------------------------------- start
 
 function init() {
+  initTabNext();       // Tab goes to the next typing box, in every app
   // an app tab opens the page last used in it
   $$('#tabs button').forEach((b) => b.onclick = () => app.show(lastPageOf(b.dataset.app)));
   $$('.subtabs button').forEach((b) => b.onclick = () => app.show(b.dataset.page));
