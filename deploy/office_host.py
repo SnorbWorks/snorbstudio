@@ -232,6 +232,19 @@ def cut_bridge(address, path, method="GET", body=None, ctype=None, timeout=30):
         return e.code, e.headers.get("Content-Type", "application/json"), e.read()
 
 
+def office_name(data):
+    """The office copy goes by SnorbOffice (tab, bar, home-screen icon), so it can't be mixed up
+    with the printer Pi's SnorbStudio in another tab."""
+    for a, b in ((b"<title>SnorbStudio</title>", b"<title>SnorbOffice</title>"),
+                 (b'content="SnorbStudio"', b'content="SnorbOffice"'),
+                 (b'alt="">SnorbStudio</div>', b'alt="">SnorbOffice</div>'),
+                 (b"<b>SnorbStudio was updated</b>", b"<b>SnorbOffice was updated</b>"),
+                 (b'"name": "SnorbStudio"', b'"name": "SnorbOffice"'),
+                 (b'"short_name": "SnorbStudio"', b'"short_name": "SnorbOffice"')):
+        data = data.replace(a, b)
+    return data
+
+
 class Office(ss.Handler):
     def cut(self, method):
         address = cut_address()
@@ -415,9 +428,13 @@ class Office(ss.Handler):
         self.send_header("Content-Type", TYPES.get(ext, "application/octet-stream"))
         if ext in (".html", ".js", ".css"):
             self.send_header("Cache-Control", "no-cache")
-        if full == os.path.join(WEB, "index.html"):
+        page = full == os.path.join(WEB, "index.html")
+        if page or full == os.path.join(WEB, "manifest.webmanifest"):
             with open(full, "rb") as f:
-                data = f.read().replace(b"<html", b'<html data-host="office"', 1)
+                data = f.read()
+            if page:
+                data = data.replace(b"<html", b'<html data-host="office"', 1)
+            data = office_name(data)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if not head:

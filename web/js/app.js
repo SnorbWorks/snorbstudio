@@ -83,7 +83,7 @@ function updateHeader() {
   printTab.innerHTML = busy ? 'Print <span class="badge">●</span>' : 'Print';
   // a print running shows from every app
   $('#tabs [data-app="print"]').innerHTML = busy ? 'SnorbPrint <span class="badge">●</span>' : 'SnorbPrint';
-  document.title = [busy && text, printerName, 'SnorbStudio'].filter(Boolean).join(' · ');
+  document.title = [busy && text, printerName, BRAND].filter(Boolean).join(' · ');
 }
 
 function updateBanner() {
@@ -168,11 +168,13 @@ async function initPrinters() {
   tag.classList.remove('hidden');
   $('#subtabs-print').classList.add('two-printers');
   $('#estop').title = `Emergency stop ${me.name}: cuts its motors and heaters instantly`;
-  document.title = `${me.name} · SnorbStudio`;
+  document.title = `${me.name} · ${BRAND}`;
   printerName = me.name;
   updateHeader();
 }
 let printerName = '';
+// the office copy goes by SnorbOffice, so its tab can't be mixed up with the printer Pi's
+const BRAND = document.documentElement.dataset.host === 'office' ? 'SnorbOffice' : 'SnorbStudio';
 
 // Klipper's state message, in plain words where we know what it means.
 export function friendlyKlippy() {

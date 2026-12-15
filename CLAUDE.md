@@ -89,7 +89,10 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   an install. To try unpushed work, run `office_host.py <port>` from the
   working folder. It adds
   `data-host="office"` to `<html>`: the page then hides SnorbPrint, the
-  temperatures and STOP, and doesn't open the printer connection. **The Pi
+  temperatures and STOP, and doesn't open the printer connection. It also
+  calls itself **SnorbOffice** (tab title, bar, update banner, home-screen
+  name: `office_name()` rewrites the page and manifest, `BRAND` in `app.js`)
+  so it can't be mixed up with the Pi's SnorbStudio in another tab. **The Pi
   never runs this file and must behave the same with or without it.**
 - **Settings** (the gear at the end of the bar, `web/js/settings.js`): which
   apps show on this copy. Kept by whichever computer serves it
