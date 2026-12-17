@@ -7,7 +7,7 @@ import type { Feature, Project, ViewName } from './model.js';
 import { isShape } from './model.js';
 
 /** A picture on a sketch layer, in its view's own measurements (mm): centre and size. */
-export interface SketchImage { img: string; cu: number; cv: number; w: number; h: number }
+export interface SketchImage { img: string; cu: number; cv: number; w: number; h: number; rot?: number }   // rot: degrees, anticlockwise as the view sees it
 
 export interface Layer {
   id: string;

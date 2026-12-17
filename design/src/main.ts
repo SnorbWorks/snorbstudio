@@ -205,7 +205,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (t === 'views') renderViews();
     if (t === 'layers') layerPanel.render();
     // sketch pictures move on the sheet only while the Layers tab is open
-    else if (st.sketchEdit) { st.sketchEdit = null; sheet.render(); }
+    else if (st.sketchEdit) { st.sketchEdit = null; sheet.endCalib(); sheet.render(); }
   };
   root.querySelectorAll<HTMLButtonElement>('#ds-tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab!); });
   function renderViews() {
@@ -268,6 +268,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   const layerPanel = new LayerPanel($('#ds-layers'), st, {
     flash: (t) => flash(t),
     redraw: () => sheet.render(),
+    calibrate: (l, v, m) => sheet.startCalib(l, v, m),
     partBox: (view) => {
       const bb = st.built?.bbox, s = st.p.stock;
       const box: [number[], number[]] = bb ? [bb[0], bb[1]] : s.off ? [[-50, -50, -50], [50, 50, 50]] : [s.min, s.max];

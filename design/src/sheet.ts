@@ -18,6 +18,12 @@ const HANDLE_PX = 5;
 const PICK_PX = 7;
 const SNAP_PX = 8;
 
+/** A point of a view in a sketch picture's own frame: from its middle, turned back by its angle. */
+function picLocal(im: SketchImage, u: number, v: number): P2 {
+  const a = -(im.rot || 0) * Math.PI / 180, du = u - im.cu, dv = v - im.cv;
+  return [du * Math.cos(a) - dv * Math.sin(a), du * Math.sin(a) + dv * Math.cos(a)];
+}
+
 type Placed = Record<ViewName, { box: Box2; ou: number; ov: number }>;
 
 interface Guide { axis: number; value: number }
@@ -36,6 +42,7 @@ type Drag =
   | { kind: 'rguide'; id: string | null; view: ViewName; axis: number; vertical: boolean; value: number; started: boolean; sx: number; sy: number; overRuler: boolean }
   | { kind: 'mguide'; id: string; dx: number; dy: number; x0: number; y0: number; started: boolean; sx: number; sy: number; overRuler: boolean }
   | { kind: 'section'; view: ViewName; u0: number; v0: number; u1: number; v1: number }
+  | { kind: 'calib'; view: ViewName; u0: number; v0: number; u1: number; v1: number }
   | { kind: 'pic'; layer: string; view: ViewName; corner: number; orig: SketchImage; u0: number; v0: number; started: boolean; sx: number; sy: number }
   | { kind: 'box'; x0: number; y0: number; x1: number; y1: number; add: boolean; onStock: boolean; view: ViewName | null; started: boolean; sx: number; sy: number };
 
@@ -103,6 +110,10 @@ export class Sheet {
   private penDrag: { i: number; sx: number; sy: number; on: boolean } | null = null;   // pulling a handle out of the point just placed
   private pathPick: { id: string; i: number } | null = null;   // the direct selection tool's picked point
   onNote: (text: string) => void = () => {};
+  /** Calibrate: measure across something on this sketch picture, then type what it really is; the picture is scaled to match. */
+  /** Straighten (mode 'level'): drag along an edge that should be level or upright; the picture turns so it is. */
+  calib: { layer: string; view: ViewName; mode: 'scale' | 'level'; a?: P2; b?: P2 } | null = null;
+  private calibInput: HTMLInputElement | null = null;
   private hoverEdge: number | null = null;       // the edge tool: built edge under the pointer
   private dimHits: { id: string; view: ViewName; x: number; y: number; w: number; h: number }[] = [];
   private dimInput: HTMLInputElement | null = null;
@@ -137,6 +148,7 @@ export class Sheet {
       if (e.code === 'Space' && !isTyping() && !this.spaceDown) { this.spaceDown = true; this.setCursor(); }
       if (e.key === 'Alt') { this.altDown = true; this.setCursor(); }
       if (e.key === 'Shift' && !this.shiftDown) { this.shiftDown = true; if (this.line) this.render(); }
+      if (this.calib && e.key === 'Escape' && !isTyping()) { e.preventDefault(); e.stopImmediatePropagation(); this.endCalib('Calibrate cancelled: the picture is as it was.'); }
       if (this.trail && e.key === 'Escape' && !isTyping()) { e.preventDefault(); e.stopImmediatePropagation(); this.trail = null; this.render(); this.status(); }
       if (this.line && !isTyping()) {
         if (e.key === 'Enter') { e.preventDefault(); this.finishLine(); }
@@ -571,6 +583,16 @@ export class Sheet {
         return;
       }
     }
+    // calibrating a sketch picture: drag across something on it whose real size is known
+    if (this.calib) {
+      const cv = this.viewAt(x, y);
+      if (cv !== this.calib.view) { this.endCalib('Calibrate cancelled: the picture is as it was.'); return; }
+      this.calibInput?.remove(); this.calibInput = null;
+      const [u, v] = this.fromSheet(cv, x, y);
+      this.calib.a = undefined; this.calib.b = undefined;
+      this.drag = { kind: 'calib', view: cv, u0: u, v0: v, u1: u, v1: v };
+      return;
+    }
     // a picked sketch layer: drag its pictures, or their corners to size them
     if (this.st.sketchEdit && this.st.tool === 'select') {
       const ph = this.picAt(x, y);
@@ -808,6 +830,13 @@ export class Sheet {
       this.hoverAt(x, y, e.altKey); this.status(); return;
     }
     if (d.kind === 'pic') { this.dragPic(d, x, y, e); return; }
+    if (d.kind === 'calib') {
+      let [u, v] = this.fromSheet(d.view, x, y);
+      // ⇧: straight across or straight up
+      if (e.shiftKey) { if (Math.abs(u - d.u0) >= Math.abs(v - d.v0)) v = d.v0; else u = d.u0; }
+      d.u1 = u; d.v1 = v;
+      this.render(); this.status(); return;
+    }
     if (d.kind === 'pan') {
       this.panX = d.px + e.clientX - d.x0;
       this.panY = d.py + e.clientY - d.y0;
@@ -973,6 +1002,13 @@ export class Sheet {
       this.status();
       return;
     }
+    if (d.kind === 'calib') {
+      if (Math.hypot(d.u1 - d.u0, d.v1 - d.v0) * this.zoom < 4) { this.onNote('Calibrate: drag across something on the picture whose real size you know (a hole, an edge).'); this.render(); return; }
+      if (this.calib?.mode === 'level') this.straighten([d.u0, d.v0], [d.u1, d.v1]);
+      else if (this.calib) { this.calib.a = [d.u0, d.v0]; this.calib.b = [d.u1, d.v1]; this.askCalib(); }
+      this.render();
+      return;
+    }
     if (d.kind === 'pic') {
       if (d.started) this.st.changed();
       this.render();
@@ -1027,24 +1063,31 @@ export class Sheet {
     this.status();
   }
 
-  /** The picked sketch layer's picture (or one of its corners: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left) under a sheet point. */
+  /**
+   * The picked sketch layer's picture under a sheet point: corner 0 top-left,
+   * 1 top-right, 2 bottom-right, 3 bottom-left (size it), 4 just outside a
+   * corner (turn it), -1 inside (move it). Works on turned pictures too.
+   */
   private picAt(x: number, y: number): { view: ViewName; corner: number; img: SketchImage } | null {
     const l = layersOf(this.st.p).find((q) => q.id === this.st.sketchEdit);
     if (!l || !l.show) return null;
-    const tol = (HANDLE_PX + 3) / this.zoom;
+    const tol = (HANDLE_PX + 3) / this.zoom, ring = tol * 3.2;
     for (const view of this.st.p.views) {
       const im = l.images?.[view];
       if (!im) continue;
-      const [x0, y0] = this.toSheet(view, im.cu - im.w / 2, im.cv + im.h / 2), [x1, y1] = this.toSheet(view, im.cu + im.w / 2, im.cv - im.h / 2);
-      const cs: P2[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-      const k = cs.findIndex(([cx, cy]) => Math.abs(x - cx) <= tol && Math.abs(y - cy) <= tol);
+      const [u, v] = this.fromSheet(view, x, y);
+      const [lu, lv] = picLocal(im, u, v);
+      const hw = im.w / 2, hh = im.h / 2;
+      const cs: P2[] = [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]];
+      const k = cs.findIndex(([cu, cv]) => Math.abs(lu - cu) <= tol && Math.abs(lv - cv) <= tol);
       if (k >= 0) return { view, corner: k, img: im };
-      if (x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)) return { view, corner: -1, img: im };
+      if (Math.abs(lu) <= hw && Math.abs(lv) <= hh) return { view, corner: -1, img: im };
+      if (cs.some(([cu, cv]) => Math.hypot(lu - cu, lv - cv) <= ring)) return { view, corner: 4, img: im };
     }
     return null;
   }
 
-  /** Drag a picture, or one of its corners (the opposite one stays put; ⇧ stretches it freely). Edges snap to ruler guides (Option: not). */
+  /** Drag a picture, a corner (the opposite one stays put; ⇧ stretches it freely) or just outside a corner to turn it (⇧: 15° steps, Option: free). Edges snap to ruler guides (Option: not). */
   private dragPic(d: Extract<Drag, { kind: 'pic' }>, x: number, y: number, e: PointerEvent) {
     if (!d.started) {
       if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
@@ -1065,27 +1108,131 @@ export class Sheet {
     };
     const [u, v] = this.fromSheet(d.view, x, y), o = d.orig;
     const im: SketchImage = { ...o };
+    const rot = o.rot || 0, a = rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
     if (d.corner < 0) {
       im.cu = o.cu + u - d.u0; im.cv = o.cv + v - d.v0;
-      im.cu += nudge([im.cu - im.w / 2, im.cu, im.cu + im.w / 2], gu);
-      im.cv += nudge([im.cv - im.h / 2, im.cv, im.cv + im.h / 2], gv);
+      // its box as the view sees it (turned: the box round it)
+      const bw = (Math.abs(o.w * ca) + Math.abs(o.h * sa)) / 2, bh = (Math.abs(o.w * sa) + Math.abs(o.h * ca)) / 2;
+      im.cu += nudge([im.cu - bw, im.cu, im.cu + bw], gu);
+      im.cv += nudge([im.cv - bh, im.cv, im.cv + bh], gv);
+    } else if (d.corner === 4) {
+      const a0 = Math.atan2(d.v0 - o.cv, d.u0 - o.cu), a1 = Math.atan2(v - o.cv, u - o.cu);
+      const step = e.altKey ? 0.1 : e.shiftKey ? 15 : 1;
+      let deg = Math.round((rot + (a1 - a0) * 180 / Math.PI) / step) * step;
+      deg = +((((deg + 180) % 360) + 360) % 360 - 180).toFixed(1);
+      im.rot = deg || undefined;
     } else {
-      // the corner held still, and which way the dragged one lies from it
+      // in the picture's own (unturned) frame: the corner held still, and which way the dragged one lies from it
       const su = d.corner === 1 || d.corner === 2 ? 1 : -1, sv = d.corner < 2 ? 1 : -1;
-      const fu = o.cu - su * o.w / 2, fv = o.cv - sv * o.h / 2;
-      let cu = u + nudge([u], gu), cv = v + nudge([v], gv);
-      let w = Math.max(su * (cu - fu), 0.5), h = Math.max(sv * (cv - fv), 0.5);
+      const fu = -su * o.w / 2, fv = -sv * o.h / 2;
+      // square to the view: the dragged corner snaps to guides
+      const [pu, pv] = rot ? [u, v] : [u + nudge([u], gu), v + nudge([v], gv)];
+      const [qu, qv] = picLocal(o, pu, pv);
+      let w = Math.max(su * (qu - fu), 0.5), h = Math.max(sv * (qv - fv), 0.5);
       if (!e.shiftKey) {
-        // keep its shape: go by whichever side moved further, unless only that one snapped
+        // keep its shape: go by whichever side moved further
         const r = o.h / o.w;
         if (w * r >= h) h = w * r; else w = h / r;
       }
       im.w = w; im.h = h;
-      im.cu = fu + su * w / 2; im.cv = fv + sv * h / 2;
+      const mu = fu + su * w / 2, mv = fv + sv * h / 2;      // the new middle, in the old frame
+      im.cu = o.cu + mu * ca - mv * sa; im.cv = o.cv + mu * sa + mv * ca;
     }
     l.images[d.view] = im;
     this.st.save();
     this.render();
+  }
+
+  /** Start calibrating a sketch layer's picture on a view. */
+  startCalib(layer: string, view: ViewName, mode: 'scale' | 'level' = 'scale') {
+    this.endCalib();
+    this.calib = { layer, view, mode };
+    if (this.st.tool !== 'select') this.st.setTool('select');
+    this.onNote(mode === 'level'
+      ? `Straighten: on the ${VIEWS[view].label} picture, drag along an edge that should be level or upright. Esc cancels.`
+      : `Calibrate: on the ${VIEWS[view].label} picture, drag across something whose real size you know (⇧: straight), then type that size. Esc cancels.`);
+    this.setCursor();
+    this.render();
+  }
+
+  /** Stop calibrating (and say why). */
+  endCalib(note = '') {
+    if (!this.calib && !this.calibInput) return;
+    this.calib = null;
+    this.calibInput?.remove(); this.calibInput = null;
+    if (note) this.onNote(note);
+    this.setCursor();
+    this.render();
+  }
+
+  /** Straighten: turn the picture (about the line's middle) by the least that makes the line level or upright. */
+  private straighten(a: P2, b: P2) {
+    const c = this.calib!;
+    const l = ensureLayers(this.st.p).find((q) => q.id === c.layer), im = l?.images?.[c.view];
+    if (!im) { this.endCalib(); return; }
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+    const turn = Math.round(ang / 90) * 90 - ang;          // to the nearest of level / upright
+    if (Math.abs(turn) < 0.01) { this.endCalib('Straighten: that line is already square, so the picture is unchanged.'); return; }
+    const m: P2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], t = turn * Math.PI / 180;
+    const du = im.cu - m[0], dv = im.cv - m[1];
+    let rot = (im.rot || 0) + turn;
+    rot = +((((rot + 180) % 360) + 360) % 360 - 180).toFixed(3);
+    this.st.change(() => {
+      l!.images![c.view] = { ...im, rot: rot || undefined, cu: m[0] + du * Math.cos(t) - dv * Math.sin(t), cv: m[1] + du * Math.sin(t) + dv * Math.cos(t) };
+    });
+    const what = Math.abs(Math.round(ang / 90) % 2) === 1 ? 'upright' : 'level';
+    this.endCalib(`Picture turned ${+Math.abs(turn).toFixed(2)}° ${turn > 0 ? 'anticlockwise' : 'clockwise'}: that edge is now ${what}. Undo puts it back.`);
+  }
+
+  /** After the drag: a box by the measurement for the real size; Return scales the picture about where the drag began. */
+  private askCalib() {
+    const c = this.calib;
+    if (!c?.a || !c.b) return;
+    const a = c.a, b = c.b, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const unit = this.st.p.units === 'in' ? 25.4 : 1, uname = this.st.p.units === 'in' ? 'in' : 'mm';
+    this.calibInput?.remove();
+    const inp = document.createElement('input');
+    inp.className = 'ds-dim-input ds-calib-input';
+    inp.type = 'text'; inp.inputMode = 'decimal';
+    inp.value = String(+(len / unit).toFixed(this.st.p.precision + 1));
+    inp.title = `Measures ${+(len / unit).toFixed(this.st.p.precision + 1)} ${uname} on the picture now: type what it really is (${uname}) and press Return`;
+    const [mx, my] = this.toSheet(c.view, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    const r = this.host.getBoundingClientRect(), sr = this.svg.getBoundingClientRect();
+    inp.style.left = `${sr.left - r.left + this.panX + mx * this.zoom}px`;
+    inp.style.top = `${sr.top - r.top + this.panY + my * this.zoom + 26}px`;
+    this.host.appendChild(inp);
+    this.calibInput = inp;
+    this.onNote(`That measures ${inp.value} ${uname} on the picture. Type what it really is and press Return (Esc cancels).`);
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    let done = false;
+    const finish = (apply: boolean) => {
+      if (done) return;
+      done = true;
+      const want = parseFloat(inp.value.replace(',', '.')) * unit;
+      if (!apply) { this.endCalib('Calibrate cancelled: the picture is as it was.'); return; }
+      if (!(want > 0) || !Number.isFinite(want)) { this.endCalib('Calibrate: that isn\u2019t a size. The picture is as it was.'); return; }
+      const k = want / len;
+      const l = ensureLayers(this.st.p).find((q) => q.id === c.layer), im = l?.images?.[c.view];
+      if (!im) { this.endCalib(); return; }
+      // grown or shrunk about where the measurement began, so that point stays put
+      this.st.change(() => {
+        l!.images![c.view] = { ...im, w: im.w * k, h: im.h * k, cu: a[0] + (im.cu - a[0]) * k, cv: a[1] + (im.cv - a[1]) * k };
+      });
+      this.endCalib(`Picture scaled ${k >= 1 ? 'up' : 'down'} ×${+k.toFixed(4)}: that measurement is now ${+(want / unit).toFixed(this.st.p.precision + 1)} ${uname}. Undo puts it back.`);
+    };
+    inp.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter') finish(true);
+      else if (ev.key === 'Escape') finish(false);
+    });
+    // clicked away: drop this measurement, keep calibrating (drag again, or Esc)
+    inp.addEventListener('blur', () => {
+      if (done || this.calibInput !== inp) return;
+      done = true;
+      inp.remove(); this.calibInput = null;
+      if (this.calib) { this.calib.a = undefined; this.calib.b = undefined; }
+      this.render();
+    });
   }
 
   /** The grid on a view: faint lines at the snap spacing (coarser when zoomed out), every 10th darker. */
@@ -1616,7 +1763,7 @@ export class Sheet {
     const view = this.viewAt(x, y);
     let h: string | null = null, cur = '';
     const ph = this.st.sketchEdit && this.st.tool === 'select' ? this.picAt(x, y) : null;
-    if (ph) cur = ph.corner < 0 ? 'move' : ph.corner % 2 ? 'nesw-resize' : 'nwse-resize';
+    if (ph) cur = ph.corner < 0 ? 'move' : ph.corner === 4 ? CURSORS.rotate : (ph.corner % 2 ? 1 : 0) ^ (Math.round(((ph.img.rot || 0) % 180 + 180) % 180 / 90) % 2) ? 'nesw-resize' : 'nwse-resize';
     else if (view && (this.st.tool === 'select' || this.st.tool === 'rotate' || this.st.tool === 'scale')) {
       const [u, v] = this.fromSheet(view, x, y);
       const hd = this.st.tool === 'select' ? this.handleAt(view, u, v) : null;
@@ -1637,6 +1784,7 @@ export class Sheet {
     let c: string;
     if (this.drag?.kind === 'pan') c = 'grabbing';
     else if (this.spaceDown) c = 'grab';
+    else if (this.calib) c = 'crosshair';
     else if (this.st.tool === 'zoom') c = this.altDown ? CURSORS.zoomOut : CURSORS.zoom;
     else if (this.drag?.kind === 'rotate') c = CURSORS.rotate;
     else if (this.st.tool === 'rotate') c = this.hoverCursor || CURSORS.rotateTool;
@@ -1817,12 +1965,15 @@ export class Sheet {
         const url = im ? pictureUrl(im.img, p.images?.[im.img]) : '';
         if (!im || !url) continue;
         const [ix, iy] = this.toSheet(view, im.cu - im.w / 2, im.cv + im.h / 2);
-        parts.push(`<image class="ds-pic" href="${url}" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}" opacity="${l.opacity}" preserveAspectRatio="none"/>`);
+        // turned anticlockwise as the view sees it (the sheet's y runs down)
+        const turn = im.rot ? ` transform="rotate(${-im.rot} ${ix + im.w / 2} ${iy + im.h / 2})"` : '';
+        let g = `<image class="ds-pic" href="${url}" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}" opacity="${l.opacity}" preserveAspectRatio="none"/>`;
         if (st.sketchEdit === l.id) {
           const s = px(HANDLE_PX);
-          parts.push(`<rect class="ds-pic-frame" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}"/>`
-            + [[ix, iy], [ix + im.w, iy], [ix + im.w, iy + im.h], [ix, iy + im.h]].map(([cx, cy]) => `<rect class="ds-handle" x="${cx - s}" y="${cy - s}" width="${2 * s}" height="${2 * s}"/>`).join(''));
+          g += `<rect class="ds-pic-frame" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}"/>`
+            + [[ix, iy], [ix + im.w, iy], [ix + im.w, iy + im.h], [ix, iy + im.h]].map(([cx, cy]) => `<rect class="ds-handle" x="${cx - s}" y="${cy - s}" width="${2 * s}" height="${2 * s}"/>`).join('');
         }
+        parts.push(`<g${turn}>${g}</g>`);
       }
       const ve = built?.views[view];
       const hat = built?.hatch?.[view];
@@ -2078,6 +2229,9 @@ export class Sheet {
     }
     // the measure tool's reading, or the one following the pointer after a click
     const mm = d && d.kind === 'measure' ? { view: d.view, a: [d.u0, d.v0] as P2, b: [d.u1, d.v1] as P2 } : this.st.tool === 'measure' ? this.trail || this.measure : null;
+    // calibrate: the line being dragged, or the one waiting for its real size
+    const cm = d && d.kind === 'calib' ? { view: d.view, a: [d.u0, d.v0] as P2, b: [d.u1, d.v1] as P2 } : this.calib?.a && this.calib.b ? { view: this.calib.view, a: this.calib.a, b: this.calib.b } : null;
+    if (cm && p.views.includes(cm.view)) reading(cm, 'ds-measure ds-calib');
     if (mm && p.views.includes(mm.view)) reading(mm, this.trail && mm === this.trail ? 'ds-measure ds-measure-trail' : 'ds-measure');
     if (d && d.kind === 'rotate' && d.started) {
       const [cx, cy] = this.toSheet(d.view, d.pu, d.pv);

@@ -191,7 +191,12 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   stored in IndexedDB (`imgstore.ts`), and saved into library/.snorbcad
   files (only the used ones, `forSave`). With the sketch layer picked (and
   the select tool), pictures drag and size on the sheet; edges snap to ruler
-  guides (Option: free, ⇧: stretch). Views tab: Show the grid + its spacing
+  guides (Option: free, ⇧: stretch). Just outside a corner turns it (`rot`,
+  degrees anticlockwise; ⇧ 15° steps), or type it in the ∠ box.
+  Each picture has **Calibrate** (drag across something of known size, type
+  its real size: scaled about where the drag began) and **Straighten** (drag
+  along an edge that should be level/upright: turned the least to make it
+  so, about the line's middle); `sheet.startCalib`, Esc cancels. Views tab: Show the grid + its spacing
   (= the snap, `p.grid`). `design/test/layers.test.mjs`.
 
 ## Two printers on one Pi (since 2026-12-06)

@@ -12,6 +12,7 @@ export interface LayerHooks {
   flash(t: string): void;
   redraw(): void;                                   // the sheet, after a look-only change
   partBox(view: ViewName): [number, number, number, number];   // the part in a view (u0, v0, u1, v1), to size a new picture to
+  calibrate(layer: string, view: ViewName, mode: 'scale' | 'level'): void;   // scale: measure something, type its real size; level: draw along an edge to square it
 }
 
 const EYE = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -147,7 +148,7 @@ export class LayerPanel {
       }));
       box.append(row);
     } else {
-      box.append(this.h('div', 'ds-note', 'One picture for each view; each shows only on its own view. Drag a picture on the sheet to move it, drag a corner to size it (⇧: stretch freely). Edges snap to guides dragged out of the rulers, so the views can be lined up.'));
+      box.append(this.h('div', 'ds-note', 'One picture for each view; each shows only on its own view. Drag a picture on the sheet to move it, drag a corner to size it (⇧: stretch freely), drag just outside a corner to turn it (⇧: 15° steps). Edges snap to guides dragged out of the rulers, so the views can be lined up.'));
       for (const v of VIEW_ORDER) box.append(this.pictureRow(l, v));
     }
     // order and delete
@@ -178,6 +179,21 @@ export class LayerPanel {
     if (url) thumb.style.backgroundImage = `url("${url}")`;
     head.append(thumb, this.h('b', '', VIEWS[v].label));
     head.append(this.btn(im ? 'Replace…' : 'Choose picture…', `A photo or drawing of the part from the ${VIEWS[v].label.toLowerCase()}`, () => this.choose(l, v)));
+    const tools = this.h('div', 'ds-lay-btns ds-lay-tools');
+    if (im) tools.append(this.btn('Calibrate', 'Set its scale: drag across something on the picture whose real size you know (a hole, an edge), type that size, and the picture is scaled to match', () => {
+      this.st.sketchEdit = l.id;
+      if (!this.st.p.views.includes(v)) { this.st.change((p) => { p.views.push(v); }, false); this.st.emit('view'); }
+      this.st.activeView = v;
+      this.hooks.calibrate(l.id, v, 'scale');
+      this.st.emit('select');
+    }));
+    if (im) tools.append(this.btn('Straighten', 'Turn it square: drag along an edge on the picture that should be level or upright, and the picture turns to make it so', () => {
+      this.st.sketchEdit = l.id;
+      if (!this.st.p.views.includes(v)) { this.st.change((p) => { p.views.push(v); }, false); this.st.emit('view'); }
+      this.st.activeView = v;
+      this.hooks.calibrate(l.id, v, 'level');
+      this.st.emit('select');
+    }));
     if (im) head.append(this.btn('✕', 'Remove this picture', () => this.edit((x) => { if (x.images) delete x.images[v]; }, l.id), 'btn sm ghost ds-lay-x'));
     row.append(head);
     if (im) {
@@ -205,7 +221,22 @@ export class LayerPanel {
         field('W', im.w, (x, g) => { if (x > 0) { g.w = x; g.h = x * ratio; } }, `Its width (${unit}): the height follows`),
         field('H', im.h, (x, g) => { if (x > 0) { g.h = x; g.w = x / ratio; } }, `Its height (${unit}): the width follows`),
       );
-      row.append(nums);
+      // the angle: degrees, not a length
+      const ang = this.h('label', 'ds-lay-num');
+      ang.title = 'Turned this many degrees, anticlockwise (or drag just outside a corner on the sheet)';
+      const ai = document.createElement('input');
+      ai.type = 'number'; ai.step = 'any'; ai.value = String(+(im.rot || 0).toFixed(1));
+      const setAng = () => {
+        const x = parseFloat(ai.value);
+        if (!Number.isFinite(x)) return;
+        const deg = +((((x + 180) % 360) + 360) % 360 - 180).toFixed(2);
+        this.edit((y) => { const g = y.images?.[v]; if (g) g.rot = deg || undefined; }, l.id);
+      };
+      ai.onchange = setAng;
+      ai.onkeydown = (e) => { if (e.key === 'Enter') { setAng(); ai.select(); } };
+      ang.append(this.h('span', '', '∠'), ai, this.h('span', '', '°'));
+      nums.append(ang);
+      row.append(nums, tools);
     }
     return row;
   }

@@ -675,3 +675,7 @@
 .ds-lay-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 5px 0 2px 33px; }
 .ds-lay-num { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
 .ds-lay-num input { width: 100%; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; color: var(--text); }
+.ds-sheet .ds-calib line { stroke: #d6336c; }
+.ds-sheet .ds-calib circle { fill: #d6336c; }
+.ds-calib-input { border-color: #d6336c !important; }
+.ds-lay-tools { margin: 4px 0 2px 33px; }
