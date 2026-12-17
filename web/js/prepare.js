@@ -424,6 +424,7 @@ function wireSidebar() {
     layerLabel();
   };
   $('#layer-single').onchange = $('#layer-slider').oninput;
+  $('#layer-single').checked = false;   // always start showing every layer up to the slider
 }
 
 // --------------------------------------------------------------- advanced
