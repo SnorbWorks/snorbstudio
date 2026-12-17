@@ -170,6 +170,29 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   (as `builtin:<name>`) but not be deleted. The drag uses pointer events,
   not the browser's drag and drop (works the same in Safari, and stays clear
   of the pages' file-drop catchers).
+- **Paste into another view turns the copy** (owner, 2026-12-17): copy in
+  Top, paste in Front, and the whole copy turns as one solid so what faced
+  you in Top faces you in Front (`viewTurn`/`turnFeature` in model.ts). Copy
+  remembers the active view; every shape turns, whichever view it was drawn
+  in, with its roundings, patterns, mirrors and dimensions. It lands in the
+  middle of the view, the same depth in from the **body's** face as it was
+  (`faceDepth` in state.ts). Same view: steps down/right as before.
+  `design/test/paste.test.mjs`.
+- **Layers** (owner, 2026-12-17; `layers.ts`, `layerpanel.ts`, Layers tab
+  beside Properties and Views): object layers (shapes; eye = shown on the
+  sheet and in 3D, printer = printed/exported/sent on, own line colour and
+  opacity) and sketch layers (one picture per view, each shown only in its
+  own view's box, under the drawing; never printed). Shapes have `layer`;
+  none = the first object layer; new and pasted shapes go on `p.layer`
+  (stamped in `State.change`; ⌘D keeps its layer). The worker builds
+  `forView(p)`; STL, Prepare and SnorbCAM get `forPrint(p)`. Pictures:
+  `p.images` (data URLs, shrunk to ≤2000 px) are **kept out of undo
+  snapshots and the localStorage autosave** (`st.text()`/`st.restore()`),
+  stored in IndexedDB (`imgstore.ts`), and saved into library/.snorbcad
+  files (only the used ones, `forSave`). With the sketch layer picked (and
+  the select tool), pictures drag and size on the sheet; edges snap to ruler
+  guides (Option: free, ⇧: stretch). Views tab: Show the grid + its spacing
+  (= the snap, `p.grid`). `design/test/layers.test.mjs`.
 
 ## Two printers on one Pi (since 2026-12-06)
 

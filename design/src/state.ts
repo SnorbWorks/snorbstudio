@@ -2,11 +2,13 @@
 
 import { alignDelta, distributeDeltas, type AlignHow, type DistBy } from './arrange.js';
 import { curveProject } from './curvefit.js';
-import type { Feature, Project, Vec3, ViewName } from './model.js';
-import { bounds2d, featureCorners, depthExtent, depthRange, farDepth, into, isShape, nearDepth, newId, newProject, rotateFeature, scaleFeature, withGroups, profile, DEFAULT_FIT, type P2 } from './model.js';
+import type { Dim, Feature, Project, Vec3, ViewName } from './model.js';
+import { bounds2d, featureCorners, depthExtent, depthRange, farDepth, into, isShape, nearDepth, newId, newProject, rotateFeature, scaleFeature, withGroups, profile, turnFeature, viewTurn, viewFacing, findRef, dot, DEFAULT_FIT, type P2 } from './model.js';
 import { type HoleSpec, defaultHole } from './holes.js';
 import type { BuildResult } from './geometry.js';
 import { VIEWS, axisOf } from './views.js';
+import { drawLayer, usedImages } from './layers.js';
+import { getImages, putImages } from './imgstore.js';
 
 export type Tool = 'select' | 'direct' | 'rotate' | 'scale' | 'measure' | 'section' | 'rect' | 'slot' | 'circle' | 'polygon' | 'line' | 'hole' | 'gear' | 'text' | 'edge' | 'dim' | 'zoom';
 type Listener = (what: 'model' | 'select' | 'built' | 'tool' | 'view') => void;
@@ -39,7 +41,7 @@ export function defaultFit(): number {
 export function rememberFit(v: number) { try { localStorage.setItem(FIT_KEY, String(v)); } catch { /* private mode */ } }
 
 /** How the sheet is drawn (the Views tab): the owner's, not saved with the part. */
-export interface ViewOpts { projLines: boolean; hidden: boolean; rulers: boolean; guides: boolean }
+export interface ViewOpts { projLines: boolean; hidden: boolean; rulers: boolean; guides: boolean; grid?: boolean }
 
 export class State {
   p: Project = newProject();
@@ -55,6 +57,7 @@ export class State {
   polygonSides = 6;                   // the polygon tool's last choice
   lastHole: HoleSpec = defaultHole();  // the hole tool starts from the last hole made
   repick: string | null = null;       // the edge tool is re-picking this fillet's edges
+  sketchEdit: string | null = null;   // the sketch layer whose pictures can be moved and sized on the sheet
   viewOpts: ViewOpts = { projLines: true, hidden: true, rulers: true, guides: true };
   built: BuildResult | null = null;
   buildError = '';
@@ -69,6 +72,8 @@ export class State {
       if (raw) this.p = { ...newProject(), ...JSON.parse(raw) };
     } catch { /* fresh project */ }
     if (this.p.fit === undefined) this.p.fit = defaultFit();
+    // sketch pictures live in the browser's database, not localStorage
+    if (usedImages(this.p).size) void getImages().then((im) => { this.p.images = { ...im, ...this.p.images }; this.emit('select'); });
     try { const h = localStorage.getItem(HOLE_KEY); if (h) this.lastHole = { ...this.lastHole, ...JSON.parse(h) }; } catch { /* default */ }
   }
 
@@ -81,18 +86,36 @@ export class State {
     this.emit('select');
   }
 
-  save() { try { localStorage.setItem(KEY, JSON.stringify(this.p)); } catch { /* private mode */ } }
+  private imgSig = '';
+  save() {
+    try { localStorage.setItem(KEY, this.text()); } catch { /* private mode */ }
+    // the pictures the layers use, to the browser's database when that set changes
+    const used = [...usedImages(this.p)].filter((k) => this.p.images?.[k]).sort();
+    const sig = used.join(',');
+    if (sig !== this.imgSig) { this.imgSig = sig; void putImages(Object.fromEntries(used.map((k) => [k, this.p.images![k]]))); }
+  }
+
+  /** The part as text, without its pictures (they don't change with undo, and are too big to copy each step). */
+  text(): string { return JSON.stringify({ ...this.p, images: undefined }); }
+  /** Back to a part from json(), keeping the pictures. */
+  restore(s: string) { this.p = { ...JSON.parse(s), images: this.p.images }; }
 
   /** Record an undo point (call before changing p). */
   snapshot() {
-    this.undoStack.push(JSON.stringify(this.p));
+    this.undoStack.push(this.text());
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
   }
 
   change(fn: (p: Project) => void, record = true) {
     if (record) this.snapshot();
+    const before = new Set(this.p.features.map((f) => f.id));
     fn(this.p);
+    // new shapes go on the layer being drawn on (pasted ones too, unless their layer is one of this part's)
+    if (this.p.layers?.length) {
+      const lay = drawLayer(this.p).id, ok = new Set(this.p.layers.filter((l) => l.kind === 'object').map((l) => l.id));
+      for (const f of this.p.features) if (!before.has(f.id) && !(f.layer && ok.has(f.layer))) f.layer = lay;
+    }
     this.changed();
   }
 
@@ -104,8 +127,8 @@ export class State {
   undo() {
     const s = this.undoStack.pop();
     if (!s) return;
-    this.redoStack.push(JSON.stringify(this.p));
-    this.p = JSON.parse(s);
+    this.redoStack.push(this.text());
+    this.restore(s);
     this.prune();
     this.changed();
   }
@@ -113,8 +136,8 @@ export class State {
   redo() {
     const s = this.redoStack.pop();
     if (!s) return;
-    this.undoStack.push(JSON.stringify(this.p));
-    this.p = JSON.parse(s);
+    this.undoStack.push(this.text());
+    this.restore(s);
     this.prune();
     this.changed();
   }
@@ -127,7 +150,9 @@ export class State {
 
   load(p: Project) {
     this.snapshot();
+    const had = this.p.images;
     this.p = { ...newProject(), ...p };
+    if (had || p.images) this.p.images = { ...had, ...p.images };   // undo can bring back the last part's pictures
     delete (this.p as any).thumb;     // the library's picture lives in the saved file only
     curveProject(this.p);             // traced outlines from older imports become curves
     // parts from before printer fit: the owner's current fit (it only touches holes and slots, which they didn't have)
@@ -206,9 +231,10 @@ export class State {
     const feats = this.p.features.filter((f) => ids.has(f.id) || (f.type === 'fillet' && f.fillet?.refs?.length && f.fillet.refs.every((r) => r && ids.has(r.owner))));
     const dims = (this.p.dims || []).filter((d) => ids.has(d.target));
     const comps = Object.fromEntries([...new Set(feats.map((f) => f.comp?.name).filter(Boolean))].map((n) => [n, this.p.components?.[n!]]).filter(([, d]) => d));
-    // the face the shapes were drawn on, so a paste can put them on another view's face at the same depths
+    // the view they were copied in, so a paste into another view turns them to face it the same way
     const views = [...new Set(feats.filter(isShape).map((f) => f.view))];
-    const from = views.length === 1 ? { view: views[0], near: nearDepth(views[0], this.p) } : null;
+    const at = views.length === 1 && !this.p.views.includes(this.activeView) ? views[0] : this.activeView;
+    const from = { view: at, near: faceDepth(at, this.p) };
     try { localStorage.setItem(CLIP_KEY, JSON.stringify({ features: feats, dims, comps, from, n: 0 })); } catch { return 0; }
     return ids.size;
   }
@@ -220,7 +246,7 @@ export class State {
    * little further down and right (in `view`) so it doesn't hide the
    * original; into another part, in the same place.
    */
-  paste(view: ViewName, step = 5): number {
+  paste(view: ViewName, step = 5, keepLayer = false): number {
     let clip: { features: Feature[]; dims: any[]; comps?: Record<string, any>; from?: { view: ViewName; near: number } | null; n: number } | null = null;
     try { clip = JSON.parse(localStorage.getItem(CLIP_KEY) || 'null'); } catch { /* none */ }
     if (!clip || !clip.features.length) return 0;
@@ -228,14 +254,14 @@ export class State {
     clip.n = same ? (clip.n || 0) + 1 : 0;
     try { localStorage.setItem(CLIP_KEY, JSON.stringify(clip)); } catch { /* fine */ }
     const V = VIEWS[view];
-    const turned = !!clip.from && clip.from.view !== view;     // onto another face: in its middle, no step
-    const off: Vec3 = same && !turned ? V.toWorld(step * clip.n, -step * clip.n, 0) : [0, 0, 0];
-    // shapes all from one face go onto the active view's face, the same depths in from it
-    // (roundings stay behind: their edges belong to where the shapes were)
     const from = clip.from;
-    const moveFace = !!from && (from.view !== view || !same);
-    const dNear = from ? nearDepth(view, this.p) - from.near : 0;
-    if (moveFace && from!.view !== view) clip.features = clip.features.filter((f) => f.type !== 'fillet');
+    // copied in another view: the whole copy turns as one solid so what faced you there faces you here,
+    // lands in the middle of this view, the same depth in from its face (no step)
+    const turned = !!from && from.view !== view;
+    const R = turned ? viewTurn(from!.view, view) : null;
+    const moveFace = !!from && (turned || !same);
+    const dNear = moveFace ? faceDepth(view, this.p) - from!.near : 0;
+    let off: Vec3 = same && !turned ? V.toWorld(step * clip.n, -step * clip.n, 0) : V.toWorld(0, 0, dNear);
     const map = new Map<string, string>();
     for (const f of clip.features) map.set(f.id, newId());
     const groups = new Map<string, string>();      // a pasted group is a new group of its own
@@ -243,35 +269,49 @@ export class State {
     const added: Feature[] = clip.features.map((f) => {
       const g: Feature = JSON.parse(JSON.stringify(f));
       g.id = map.get(f.id)!;
-      if (moveFace && isShape(g)) { g.view = view; g.d0 += dNear; g.d1 += dNear; }
+      if (!keepLayer) delete g.layer;          // onto the layer being drawn on (a duplicate stays beside its original)
+      if (R) turnFeature(g, R);
       if (g.group) g.group = groups.get(g.group);
       // a pasted copy of a component is another copy of it (the component comes along into another part)
       if (g.comp) {
         if (!this.p.components?.[g.comp.name] && !clip!.comps?.[g.comp.name]) delete g.comp;
         else g.comp = { ...g.comp, inst: g.group ?? newId() };
       }
-      if (g.fillet?.refs) {
-        g.fillet.refs = g.fillet.refs.map((r) => (r ? { ...r, owner: map.get(r.owner) ?? r.owner } : r));
-        g.fillet.edges = g.fillet.edges.map((e) => [e[0] + off[0], e[1] + off[1], e[2] + off[2]] as Vec3);
-      } else if (isShape(g)) featureItem(g, this.p).move(off);
-      if (g.pattern) {
-        if (g.pattern.kind === 'circular') g.pattern.center = [g.pattern.center[0] + off[0], g.pattern.center[1] + off[1], g.pattern.center[2] + off[2]];
-      }
-      if (g.mirror) g.mirror = { ...g.mirror, at: g.mirror.at + off[g.mirror.axis] };
+      if (g.fillet?.refs) g.fillet.refs = g.fillet.refs.map((r) => (r ? { ...r, owner: map.get(r.owner) ?? r.owner } : r));
       return g;
     });
     if (turned) {
-      // centre the shapes on the middle of this view's face
-      const pts = added.filter(isShape).flatMap((f) => profile(f, 16));
-      if (pts.length) {
-        const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      // centre the turned copy on the middle of this view's face
+      const boxes = added.filter(isShape).map((f) => featureItem(f, this.p).extents());
+      if (boxes.length) {
+        const lo = [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b[0][i]))) as Vec3;
+        const hi = [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b[1][i]))) as Vec3;
         const s0 = this.p.stock, mid: Vec3 = s0.off ? [0, 0, 0] : [0, 1, 2].map((i) => (s0.min[i] + s0.max[i]) / 2) as Vec3;
-        const [mu, mv] = VIEWS[view].toView(mid);
-        const du = mu - (Math.min(...xs) + Math.max(...xs)) / 2, dv = mv - (Math.min(...ys) + Math.max(...ys)) / 2;
-        for (const g of added) if (isShape(g)) { g.cu += du; g.cv += dv; }
+        const [mu, mv] = V.toView(mid), [cu, cv] = V.toView([0, 1, 2].map((i) => (lo[i] + hi[i]) / 2) as Vec3);
+        off = V.toWorld(mu - cu, mv - cv, dNear);
       }
     }
-    const dims = clip.dims.map((d) => ({ ...d, id: newId(), target: map.get(d.target) ?? d.target, ...(moveFace && d.view === from!.view ? { view } : {}) }));
+    const shift = (q: Vec3): Vec3 => [q[0] + off[0], q[1] + off[1], q[2] + off[2]];
+    for (const g of added) {
+      if (g.fillet) g.fillet.edges = g.fillet.edges.map(shift);
+      else if (isShape(g)) featureItem(g, this.p).move(off);
+      if (g.pattern?.kind === 'circular') g.pattern.center = shift(g.pattern.center);
+      if (g.mirror) g.mirror = { ...g.mirror, at: g.mirror.at + off[g.mirror.axis] };
+    }
+    // turned roundings: find which corner of which copied shape each edge sits on again
+    if (R) {
+      const mine = { ...this.p, features: added.filter(isShape) };
+      for (const g of added) if (g.fillet?.refs) g.fillet.refs = g.fillet.edges.map((e) => findRef(e, mine));
+    }
+    const dims = clip.dims.map((d: Dim) => {
+      const out = { ...d, id: newId(), target: map.get(d.target) ?? d.target };
+      if (R) {
+        const D = VIEWS[d.view], to = viewFacing(R(D.eye));
+        out.view = to;
+        if (d.axis !== 'dia') out.axis = Math.abs(dot(R(d.axis === 'u' ? D.uDir : D.vDir), VIEWS[to].uDir)) > 0.5 ? 'u' : 'v';
+      }
+      return out;
+    });
     this.change((p) => {
       p.features.push(...added);
       p.dims = [...(p.dims || []), ...dims];
@@ -286,7 +326,7 @@ export class State {
     // leave whatever was copied on the clipboard
     let keep: string | null = null;
     try { keep = localStorage.getItem(CLIP_KEY); } catch { /* none */ }
-    const n = this.copy() ? this.paste(view, step) : 0;
+    const n = this.copy() ? this.paste(view, step, true) : 0;
     try { if (keep) localStorage.setItem(CLIP_KEY, keep); else localStorage.removeItem(CLIP_KEY); } catch { /* fine */ }
     return n;
   }
@@ -369,6 +409,13 @@ function featAxis(f: Feature, worldAxis: number): [number, number] {
   const dirs = [v.uDir, v.vDir, v.eye];
   for (let a = 0; a < 3; a++) if (dirs[a][worldAxis] !== 0) return [a, dirs[a][worldAxis]];
   return [0, 1];
+}
+
+/** How far toward the viewer a view's face of the body is (the whole part's, with no body): pasted shapes keep their depth in from it. */
+function faceDepth(view: ViewName, p: Project): number {
+  if (p.stock.off) return nearDepth(view, p);
+  const e = VIEWS[view].eye;
+  return Math.max(...[0, 1, 2].map((i) => (e[i] > 0 ? p.stock.max[i] * e[i] : e[i] < 0 ? p.stock.min[i] * e[i] : -Infinity)));
 }
 
 export function featureItem(f: Feature, p: Project): Item {

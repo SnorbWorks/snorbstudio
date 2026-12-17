@@ -114,6 +114,7 @@ export interface Feature {
   revolve?: Revolve;  // spun round a centre line in its view instead of pushed straight in
   group?: string;     // grouped (⌘G): clicking one picks the whole group; double-click picks just this one
   comp?: { name: string; inst: string; k: number };   // part of a copy of a component (components.ts): which, which copy, which of its shapes
+  layer?: string;     // the object layer it's on (layers.ts); none: the first object layer
 }
 
 /** Shapes grouped with any of these (the ids plus every other member of their groups). */
@@ -177,6 +178,9 @@ export interface Project {
   measures?: MeasureGuide[];           // measure guides dropped on the sheet
   rulerGuides?: RulerGuide[];          // guides dragged out of the rulers (shapes snap to them)
   components?: Record<string, import('./components.js').CompDef>;   // the components this part has copies of, as last seen
+  layers?: import('./layers.js').Layer[];   // object and sketch layers, bottom first (layers.ts); none: one object layer
+  layer?: string;                      // the object layer new shapes go on
+  images?: Record<string, string>;     // sketch layers' pictures (data URLs), by key: kept out of undo and the autosave
 }
 
 /** The drawing area: width (X) × depth (Y) × height (Z) in mm, centred on X/Y, standing on Z = 0. */
@@ -782,6 +786,56 @@ export function rotateFeature(f: Feature, pivot: Vec3, axis: Vec3, deg: number):
     else pt.center = rotateAbout(pt.center, pivot, axis, deg);
   }
   return true;
+}
+
+/**
+ * The quarter turn that carries one view onto another: what faced you in
+ * `from` faces you in `to`, the same way up. Turns about the world's origin.
+ */
+export function viewTurn(from: ViewName, to: ViewName): (p: Vec3) => Vec3 {
+  const A = VIEWS[from], B = VIEWS[to];
+  return (p) => {
+    const u = dot(p, A.uDir), v = dot(p, A.vDir), d = dot(p, A.eye);
+    return [0, 1, 2].map((i) => +(u * B.uDir[i] + v * B.vDir[i] + d * B.eye[i]).toFixed(9)) as Vec3;
+  };
+}
+
+/** The view looking along this direction. */
+export function viewFacing(eye: Vec3): ViewName {
+  return (Object.keys(VIEWS) as ViewName[]).find((n) => dot(VIEWS[n].eye, eye) > 0.5) || 'top';
+}
+
+/**
+ * Turn a feature as part of a solid turned by R (a quarter turn about the
+ * origin, from viewTurn). A shape moves onto the view now facing the way
+ * its own did, its outline turned to match; roundings' edges turn too
+ * (their references need finding again afterwards).
+ */
+export function turnFeature(f: Feature, R: (p: Vec3) => Vec3): void {
+  if (!isShape(f)) {
+    if (f.fillet) f.fillet.edges = f.fillet.edges.map(R);
+    return;
+  }
+  const V = VIEWS[f.view];
+  const to = viewFacing(R(V.eye)), W = VIEWS[to];
+  const [cu, cv] = W.toView(R(V.toWorld(f.cu, f.cv, 0)));
+  const ru = R(V.uDir);
+  const deg = Math.round(Math.atan2(dot(ru, W.vDir), dot(ru, W.uDir)) * 180 / Math.PI);
+  const { pattern, mirror } = f;
+  delete f.pattern; delete f.mirror;
+  f.view = to; f.cu = +cu.toFixed(9); f.cv = +cv.toFixed(9);
+  // depths go along the eye, which the turn carries with it: d0 and d1 stay
+  rotateFeature(f, W.toWorld(f.cu, f.cv, 0), W.eye, deg);
+  if (pattern) {
+    f.pattern = pattern.kind === 'linear'
+      ? { ...pattern, step: R(pattern.step) }
+      : { ...pattern, center: R(pattern.center), axis: R(pattern.axis) };
+  }
+  if (mirror) {
+    const e: Vec3 = [0, 0, 0]; e[mirror.axis] = 1;
+    const r = R(e), ax = r.findIndex((x) => Math.abs(x) > 0.5) as 0 | 1 | 2;
+    f.mirror = { axis: ax, at: mirror.at * Math.sign(r[ax]) };
+  }
 }
 
 /**

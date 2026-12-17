@@ -26,6 +26,8 @@ import { openNewPartDialog, lastNewPart, type NewPart } from './newpartdialog.js
 import { takesFit, fitPlate, bodyShape, BODY_NAMES, sketchLoops } from './model.js';
 import { folderShelf, type LibItem } from './libfolders.js';
 import { popup } from './menu.js';
+import { forView, forPrint, forSave } from './layers.js';
+import { LayerPanel } from './layerpanel.js';
 
 interface Studio {
   prepare: { addFiles(files: { name: string; buffer: ArrayBuffer }[]): Promise<void>; sendFromDesign?(file: { name: string; buffer: ArrayBuffer }): Promise<boolean> };
@@ -139,9 +141,10 @@ const html = `
   <aside class="ds-side" id="ds-side">
     <div class="ds-3d" id="ds-3d"><button class="ds-3d-recenter" id="ds-3d-recenter" title="Re-center the 3D view on the part (or double-click the view)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/></svg></button></div>
     <div class="ds-hsplit" id="ds-hsplit" title="Drag to make the 3D view taller or shorter (double-click to reset)"></div>
-    <div class="ds-tabs" id="ds-tabs"><button data-tab="props" class="active">Properties</button><button data-tab="views">Views</button></div>
+    <div class="ds-tabs" id="ds-tabs"><button data-tab="props" class="active">Properties</button><button data-tab="views">Views</button><button data-tab="layers">Layers</button></div>
     <div class="ds-panel" id="ds-panel"></div>
     <div class="ds-panel ds-views-pane hidden" id="ds-views"></div>
+    <div class="ds-panel ds-layers-pane hidden" id="ds-layers"></div>
   </aside>
 </div>
 <div class="ds-status"><span id="ds-status"></span><span class="spacer"></span>
@@ -198,7 +201,11 @@ export function mount(root: HTMLElement, studio: Studio) {
     root.querySelectorAll<HTMLButtonElement>('#ds-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
     $('#ds-panel').classList.toggle('hidden', t !== 'props');
     $('#ds-views').classList.toggle('hidden', t !== 'views');
+    $('#ds-layers').classList.toggle('hidden', t !== 'layers');
     if (t === 'views') renderViews();
+    if (t === 'layers') layerPanel.render();
+    // sketch pictures move on the sheet only while the Layers tab is open
+    else if (st.sketchEdit) { st.sketchEdit = null; sheet.render(); }
   };
   root.querySelectorAll<HTMLButtonElement>('#ds-tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab!); });
   function renderViews() {
@@ -228,6 +235,24 @@ export function mount(root: HTMLElement, studio: Studio) {
       clr.onclick = () => { st.change((p) => { delete p.rulerGuides; delete p.measures; }); renderViews(); };
       kids.push(clr);
     }
+    kids.push(h('Grid'));
+    kids.push(check('Show the grid', !!st.viewOpts.grid, (v) => st.setViewOpt('grid', v), 'Faint lines at the snap spacing on every view (every 10th darker)'));
+    {
+      const l = document.createElement('label');
+      l.className = 'ds-lay-field';
+      l.title = 'The grid’s spacing: shapes snap to it while drawing and moving (0 = no snapping). Hold Option to place freely.';
+      const inp = document.createElement('input');
+      const inch = st.p.units === 'in';
+      inp.type = 'number'; inp.step = 'any'; inp.min = '0';
+      inp.value = String(+(inch ? st.p.grid / 25.4 : st.p.grid).toFixed(4));
+      inp.onchange = () => {
+        const x = parseFloat(inp.value);
+        if (!Number.isFinite(x) || x < 0) { inp.value = String(+(inch ? st.p.grid / 25.4 : st.p.grid).toFixed(4)); return; }
+        st.change((p) => { p.grid = +(inch ? x * 25.4 : x).toFixed(6); });
+      };
+      l.append(Object.assign(document.createElement('span'), { textContent: 'Grid and snap every' }), inp, Object.assign(document.createElement('i'), { textContent: inch ? 'in' : 'mm' }));
+      kids.push(l);
+    }
     kids.push(h('Views'));
     kids.push(h('Third-angle: top above the front, right to its right. Hidden views show as small + boxes on the sheet.', 'ds-note'));
     for (const v of ['top', 'front', 'right', 'left', 'back', 'bottom'] as const) {
@@ -240,6 +265,20 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
     el.replaceChildren(...kids);
   }
+  const layerPanel = new LayerPanel($('#ds-layers'), st, {
+    flash: (t) => flash(t),
+    redraw: () => sheet.render(),
+    partBox: (view) => {
+      const bb = st.built?.bbox, s = st.p.stock;
+      const box: [number[], number[]] = bb ? [bb[0], bb[1]] : s.off ? [[-50, -50, -50], [50, 50, 50]] : [s.min, s.max];
+      const V = VIEWS[view], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      for (const x of [box[0][0], box[1][0]]) for (const y of [box[0][1], box[1][1]]) for (const z of [box[0][2], box[1][2]]) {
+        const q = V.toView([x, y, z]);
+        for (const k of [0, 1]) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
+      }
+      return [lo[0], lo[1], hi[0], hi[1]];
+    },
+  });
   const preview = new Preview3D($('#ds-3d'));
   (window as any).__design = { st, sheet, checkPrint };     // for poking at from the console
   // the panel on the right: drag its edge to make it narrower or wider (remembered)
@@ -377,14 +416,14 @@ export function mount(root: HTMLElement, studio: Studio) {
   let inFlight = false, pending = false;
   // guides don't change the solid: moving one shouldn't rebuild the part
   let builtGeo = '';
-  const geoSig = () => JSON.stringify({ ...st.p, measures: undefined, rulerGuides: undefined, name: undefined }) + `|${st.tool === 'edge'}|${st.repick}`;
+  const geoSig = () => JSON.stringify({ ...forView(st.p), measures: undefined, rulerGuides: undefined, name: undefined }) + `|${st.tool === 'edge'}|${st.repick}`;
   const requestBuild = async () => {
     if (inFlight) { pending = true; return; }
     const geo = geoSig();
     if (st.built && geo === builtGeo) return;
     inFlight = true;
     $('#ds-busy').classList.remove('hidden');
-    const project: Project = JSON.parse(JSON.stringify(st.p));
+    const project: Project = JSON.parse(JSON.stringify(forView(st.p)));   // hidden layers left out
     // re-picking a fillet's edges: show the part without it, so its edges are there to click
     if (st.repick) project.features = project.features.filter((f) => f.id !== st.repick);
     try {
@@ -410,7 +449,7 @@ export function mount(root: HTMLElement, studio: Studio) {
         }
         $('#ds-loading').classList.add('hidden');
         preview.setMesh(r.mesh);
-        preview.setSketches(sketchLoops(st.p));
+        preview.setSketches(sketchLoops(forView(st.p)));
         sheet.rebuilt();
         sheet.relayout();
         sheet.autoFit();
@@ -464,6 +503,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     sheet.render();
     syncToolbar();
     renderTabs();
+    if (!$('#ds-layers').classList.contains('hidden') && (w === 'model' || w === 'select' || w === 'view')) layerPanel.render();
     syncHiddenToggle();
   });
   // the eye by the zoom: hidden lines on or off
@@ -888,7 +928,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     try {
       // a small picture of the part goes in the saved file, for the library
       const thumb = preview.snapshot();
-      const r = await fetch(`${API}${encodeURIComponent(nm)}.json?replace=1`, { method: 'PUT', body: JSON.stringify(thumb ? { ...st.p, thumb } : st.p), headers: { 'Content-Type': 'application/json' } });
+      const r = await fetch(`${API}${encodeURIComponent(nm)}.json?replace=1`, { method: 'PUT', body: JSON.stringify(thumb ? { ...forSave(st.p), thumb } : forSave(st.p)), headers: { 'Content-Type': 'application/json' } });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
       setSavedAs(nm);
       name.classList.remove('ds-name-taken');
@@ -918,7 +958,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   async function saveFile(): Promise<boolean> {
     const nm = (st.p.name || 'part').trim();
     const thumb = preview.snapshot();
-    const text = JSON.stringify({ snorbcad: 1, ...st.p, ...(thumb ? { thumb } : {}) });
+    const text = JSON.stringify({ snorbcad: 1, ...forSave(st.p), ...(thumb ? { thumb } : {}) });
     const fname = `${nm}.snorbcad`;
     const pick = (window as any).showSaveFilePicker;
     if (typeof pick === 'function') {
@@ -1229,7 +1269,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
 
   const fileName = () => `${(st.p.name || 'part').replace(/\.stl$/i, '')}.stl`;
-  const getSTL = async (): Promise<ArrayBuffer> => call({ type: 'stl', project: JSON.parse(JSON.stringify(st.p)) });
+  const getSTL = async (): Promise<ArrayBuffer> => call({ type: 'stl', project: JSON.parse(JSON.stringify(forPrint(st.p))) });
   const download = (data: BlobPart, type: string, name: string) => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type }));
@@ -1333,7 +1373,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     } finally { b.disabled = false; }
   };
 
-  $('#ds-cam').onclick = () => studio.sendToCam?.(JSON.parse(JSON.stringify(st.p)), st.p.name || 'part');
+  $('#ds-cam').onclick = () => studio.sendToCam?.(JSON.parse(JSON.stringify(forPrint(st.p))), st.p.name || 'part');
 
   function syncToolbar() {
     root.querySelectorAll<HTMLButtonElement>('#ds-tool > button[data-tool], .ds-flyout button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === st.tool));
@@ -1550,18 +1590,18 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (!b) return;
     const V = VIEWS[view];
     const [ua, us] = axisOf(V.uDir), [va, vs] = axisOf(V.vDir);
-    const orig = JSON.stringify(st.p);
-    const restore = () => { st.p = JSON.parse(orig); st.changed(); };
+    const orig = st.text();
+    const restore = () => { st.restore(orig); st.changed(); };
     let last = 90;
     try { last = parseFloat(localStorage.getItem(ROT_KEY) || '90') || 90; } catch { /* default */ }
     const ids = st.sels.filter((id) => id !== 'stock');
     rotating = true;
     openRotateDialog(root, {
       box: b, axes: ['XYZ'[ua], 'XYZ'[va]], signs: [us, vs], units: st.p.units, count: ids.length, last,
-      preview(deg, pu, pv) { st.p = JSON.parse(orig); st.sels = ids; st.rotateSelected(deg, V.toWorld(pu, pv, 0), V.eye, false); },
+      preview(deg, pu, pv) { st.restore(orig); st.sels = ids; st.rotateSelected(deg, V.toWorld(pu, pv, 0), V.eye, false); },
       apply(deg, pu, pv, copy) {
         rotating = false;
-        st.p = JSON.parse(orig);
+        st.restore(orig);
         st.sels = ids;
         try { localStorage.setItem(ROT_KEY, String(deg)); } catch { /* fine */ }
         if (copy) { st.duplicate(view, 0); st.rotateSelected(deg, V.toWorld(pu, pv, 0), V.eye, false); }
@@ -1586,18 +1626,18 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (!b) return;
     const V = VIEWS[view];
     const [ua, us] = axisOf(V.uDir), [va, vs] = axisOf(V.vDir);
-    const orig = JSON.stringify(st.p);
-    const restore = () => { st.p = JSON.parse(orig); st.changed(); };
+    const orig = st.text();
+    const restore = () => { st.restore(orig); st.changed(); };
     let lock = true;
     try { lock = localStorage.getItem(LOCK_KEY) !== '0'; } catch { /* default */ }
     const ids = st.sels.filter((id) => id !== 'stock');
     scaling = true;
     openScaleDialog(root, {
       box: b, axes: ['XYZ'[ua], 'XYZ'[va]], signs: [us, vs], units: st.p.units, count: ids.length, lock,
-      preview(sx, sy, pu, pv) { st.p = JSON.parse(orig); st.sels = ids; st.scaleSelected(sx, sy, V.toWorld(pu, pv, 0), view, false); },
+      preview(sx, sy, pu, pv) { st.restore(orig); st.sels = ids; st.scaleSelected(sx, sy, V.toWorld(pu, pv, 0), view, false); },
       apply(sx, sy, pu, pv, copy, lk) {
         scaling = false;
-        st.p = JSON.parse(orig);
+        st.restore(orig);
         st.sels = ids;
         try { localStorage.setItem(LOCK_KEY, lk ? '1' : '0'); } catch { /* fine */ }
         if (copy) st.duplicate(view, 0);

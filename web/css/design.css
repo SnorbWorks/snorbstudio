@@ -637,3 +637,41 @@
 .ds-folder-pic { width: 58% !important; height: 58% !important; }
 .ds-folder-pic path { fill: var(--accent); opacity: .75; stroke: none; vector-effect: none; }
 .ds-fren { left: 9px; }
+
+/* layers: the Layers tab, sketch pictures, layer colours, the grid */
+.ds-sheet .ds-grid { stroke: #2f6fe0; stroke-opacity: .07; stroke-width: 1; pointer-events: none; }
+.ds-sheet .ds-grid-major { stroke-opacity: .16; }
+.ds-sheet image.ds-pic { pointer-events: none; }
+.ds-sheet .ds-pic-frame { stroke: #b04aa5; stroke-width: 1.2; stroke-dasharray: 5 4; }
+.ds-visible.ds-visible-soft { stroke: #9a9ca2; stroke-width: 1; }
+.ds-sheet .ds-laypath { stroke-width: 1.5; stroke-linejoin: round; }
+.ds-lay-add { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+.ds-lay-list { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.ds-lay { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+.ds-lay:hover { background: var(--card); }
+.ds-lay.open { background: var(--card); border-color: var(--line); }
+.ds-lay.off .ds-lay-name, .ds-lay.off .ds-lay-sw { opacity: .45; }
+.ds-lay-ico { background: none; border: 0; color: var(--muted); padding: 2px; cursor: pointer; display: inline-flex; border-radius: 4px; }
+.ds-lay-ico:hover { color: var(--text); background: var(--card2); }
+.ds-lay-ico.ds-lay-noprint { opacity: .4; }
+.ds-lay-sw { width: 14px; height: 14px; border-radius: 3px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.ds-lay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.ds-lay-rename { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; color: var(--text); padding: 2px 5px; font: inherit; font-size: 13px; }
+.ds-lay-tag { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ds-lay-more { padding: 6px 8px 10px 30px; border-left: 2px solid var(--line); margin: 0 0 6px 12px; }
+.ds-lay-field { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.ds-lay-field > span { flex: none; min-width: 74px; color: var(--muted); }
+.ds-lay-field input[type=range] { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.ds-lay-field input[type=color] { width: 34px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
+.ds-lay-field input[type=number] { width: 70px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; color: var(--text); }
+.ds-lay-field i { font-style: normal; color: var(--muted); font-size: 12px; min-width: 32px; }
+.ds-lay-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.ds-lay-pic { padding: 5px 0; border-top: 1px solid var(--line); }
+.ds-lay-pic.here b { color: var(--accent); }
+.ds-lay-pichead { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.ds-lay-pichead b { flex: 1; font-weight: 600; }
+.ds-lay-thumb { width: 26px; height: 20px; border-radius: 3px; background: var(--card2) center / cover no-repeat; flex: none; border: 1px solid var(--line); }
+.ds-lay-x { padding: 2px 7px; }
+.ds-lay-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 5px 0 2px 33px; }
+.ds-lay-num { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.ds-lay-num input { width: 100%; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; color: var(--text); }

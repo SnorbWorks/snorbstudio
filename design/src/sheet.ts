@@ -11,6 +11,8 @@ import { defaultGear, outerRadius } from './gears.js';
 import { VIEWS, VIEW_ORDER, NEIGHBOURS, axisOf, parallel, layout, type Box2 } from './views.js';
 import { State, itemFor, viewRanges, type Item } from './state.js';
 import { sectionFor, sectionIn, cuttingLine } from './section.js';
+import { layersOf, layerOf, shown, ensureLayers, type SketchImage } from './layers.js';
+import { pictureUrl } from './imgstore.js';
 
 const HANDLE_PX = 5;
 const PICK_PX = 7;
@@ -34,6 +36,7 @@ type Drag =
   | { kind: 'rguide'; id: string | null; view: ViewName; axis: number; vertical: boolean; value: number; started: boolean; sx: number; sy: number; overRuler: boolean }
   | { kind: 'mguide'; id: string; dx: number; dy: number; x0: number; y0: number; started: boolean; sx: number; sy: number; overRuler: boolean }
   | { kind: 'section'; view: ViewName; u0: number; v0: number; u1: number; v1: number }
+  | { kind: 'pic'; layer: string; view: ViewName; corner: number; orig: SketchImage; u0: number; v0: number; started: boolean; sx: number; sy: number }
   | { kind: 'box'; x0: number; y0: number; x1: number; y1: number; add: boolean; onStock: boolean; view: ViewName | null; started: boolean; sx: number; sy: number };
 
 // Tool cursors: a crosshair with the tool's shape beside it (hotspot at the cross).
@@ -272,6 +275,7 @@ export class Sheet {
     const it = itemFor(this.st, id);
     if (!it || (id === 'stock' && this.st.p.stock.off)) return null;
     const f = id === 'stock' ? undefined : this.st.feature(id);
+    if (f && !shown(this.st.p, f)) return null;          // on a hidden layer
     if (f && parallel(f.view, view)) return profile(f).map(([u, v]) => this.featToView(f, view, u, v));
     if (id === 'stock' && this.st.p.stock.shape === 'cylinder' && !this.st.p.base && (view === 'top' || view === 'bottom')) {
       const V = VIEWS[view], z = this.st.p.stock.max[2];
@@ -567,6 +571,16 @@ export class Sheet {
         return;
       }
     }
+    // a picked sketch layer: drag its pictures, or their corners to size them
+    if (this.st.sketchEdit && this.st.tool === 'select') {
+      const ph = this.picAt(x, y);
+      if (ph) {
+        const [u, v] = this.fromSheet(ph.view, x, y);
+        if (ph.view !== this.st.activeView) { this.st.activeView = ph.view; this.st.emit('select'); }
+        this.drag = { kind: 'pic', layer: this.st.sketchEdit, view: ph.view, corner: ph.corner, orig: { ...ph.img }, u0: u, v0: v, started: false, sx: e.clientX, sy: e.clientY };
+        return;
+      }
+    }
     // double-click, by hand: the sheet is redrawn between clicks, so the browser's dblclick never comes
     const now = performance.now(), lc = this.lastClick;
     this.lastClick = { t: now, x: e.clientX, y: e.clientY };
@@ -584,7 +598,7 @@ export class Sheet {
         if (gf?.group) {
           e.preventDefault();
           this.st.select([gf.id], null, true);
-          this.drag = { kind: 'move', ids: [gf.id], view: gv, u0: gu, v0: gw, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+          this.drag = { kind: 'move', ids: [gf.id], view: gv, u0: gu, v0: gw, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
           this.render();
           return;
         }
@@ -678,7 +692,7 @@ export class Sheet {
     const dh = this.dimAt(x, y);
     if (dh && (tool === 'select' || tool === 'dim')) {
       this.st.select([dh.id]);
-      this.drag = { kind: 'dim', id: dh.id, view: dh.view, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { kind: 'dim', id: dh.id, view: dh.view, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
       this.render();
       return;
     }
@@ -710,7 +724,7 @@ export class Sheet {
     // an outline side's arc handle: drag it to bow the side
     const bh = this.bulgeAt(view, u, v);
     if (bh) {
-      this.drag = { kind: 'bulge', id: bh.id, k: bh.k, view, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { kind: 'bulge', id: bh.id, k: bh.k, view, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
       return;
     }
     // a handle of the one selected item
@@ -718,11 +732,11 @@ export class Sheet {
     if (!h && this.rotateCornerAt(view, u, v)) {
       const b = this.selBox(view)!;
       const pu = (b[0] + b[2]) / 2, pv = (b[1] + b[3]) / 2;
-      this.drag = { kind: 'rotate', ids: this.st.sels.filter((id) => id !== 'stock'), view, pu, pv, a0: Math.atan2(v - pv, u - pu), deg: 0, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { kind: 'rotate', ids: this.st.sels.filter((id) => id !== 'stock'), view, pu, pv, a0: Math.atan2(v - pv, u - pu), deg: 0, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
       return;
     }
     if (h) {
-      this.drag = { kind: 'edge', id: this.st.one!, view, axis: h.axis, side: h.side, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { kind: 'edge', id: this.st.one!, view, axis: h.axis, side: h.side, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
       return;
     }
     const hit = this.pick(view, u, v);
@@ -755,7 +769,7 @@ export class Sheet {
       this.st.select([hit]);
       sels = [...this.st.sels];          // with the rest of its group
     }
-    this.drag = { kind: 'move', ids: sels.filter((id) => id !== 'stock'), view, u0: u, v0: v, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+    this.drag = { kind: 'move', ids: sels.filter((id) => id !== 'stock'), view, u0: u, v0: v, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
     this.render();
   }
 
@@ -793,6 +807,7 @@ export class Sheet {
       }
       this.hoverAt(x, y, e.altKey); this.status(); return;
     }
+    if (d.kind === 'pic') { this.dragPic(d, x, y, e); return; }
     if (d.kind === 'pan') {
       this.panX = d.px + e.clientX - d.x0;
       this.panY = d.py + e.clientY - d.y0;
@@ -958,6 +973,11 @@ export class Sheet {
       this.status();
       return;
     }
+    if (d.kind === 'pic') {
+      if (d.started) this.st.changed();
+      this.render();
+      return;
+    }
     if (d.kind === 'mguide') {
       if (d.started && d.overRuler) { const id = d.id; this.st.change((p) => { p.measures = (p.measures || []).filter((m) => m.id !== id); }); this.st.select([]); }
       this.render();
@@ -1005,6 +1025,90 @@ export class Sheet {
     this.setCursor();
     this.render();
     this.status();
+  }
+
+  /** The picked sketch layer's picture (or one of its corners: 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left) under a sheet point. */
+  private picAt(x: number, y: number): { view: ViewName; corner: number; img: SketchImage } | null {
+    const l = layersOf(this.st.p).find((q) => q.id === this.st.sketchEdit);
+    if (!l || !l.show) return null;
+    const tol = (HANDLE_PX + 3) / this.zoom;
+    for (const view of this.st.p.views) {
+      const im = l.images?.[view];
+      if (!im) continue;
+      const [x0, y0] = this.toSheet(view, im.cu - im.w / 2, im.cv + im.h / 2), [x1, y1] = this.toSheet(view, im.cu + im.w / 2, im.cv - im.h / 2);
+      const cs: P2[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+      const k = cs.findIndex(([cx, cy]) => Math.abs(x - cx) <= tol && Math.abs(y - cy) <= tol);
+      if (k >= 0) return { view, corner: k, img: im };
+      if (x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && y >= Math.min(y0, y1) && y <= Math.max(y0, y1)) return { view, corner: -1, img: im };
+    }
+    return null;
+  }
+
+  /** Drag a picture, or one of its corners (the opposite one stays put; ⇧ stretches it freely). Edges snap to ruler guides (Option: not). */
+  private dragPic(d: Extract<Drag, { kind: 'pic' }>, x: number, y: number, e: PointerEvent) {
+    if (!d.started) {
+      if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
+      d.started = true;
+      this.st.snapshot();
+    }
+    const l = ensureLayers(this.st.p).find((q) => q.id === d.layer);
+    if (!l?.images?.[d.view]) return;
+    const V = VIEWS[d.view], [ua, us] = axisOf(V.uDir), [va, vs] = axisOf(V.vDir);
+    const gs = e.altKey ? [] : (this.st.p.rulerGuides || []);
+    const gu = gs.filter((g) => g.axis === ua).map((g) => us * g.value), gv = gs.filter((g) => g.axis === va).map((g) => vs * g.value);
+    const tol = SNAP_PX / this.zoom;
+    // the smallest nudge that puts any of these values on a guide
+    const nudge = (vals: number[], lines: number[]) => {
+      let best = 0, bd = tol;
+      for (const a of vals) for (const g of lines) if (Math.abs(g - a) < bd) { bd = Math.abs(g - a); best = g - a; }
+      return best;
+    };
+    const [u, v] = this.fromSheet(d.view, x, y), o = d.orig;
+    const im: SketchImage = { ...o };
+    if (d.corner < 0) {
+      im.cu = o.cu + u - d.u0; im.cv = o.cv + v - d.v0;
+      im.cu += nudge([im.cu - im.w / 2, im.cu, im.cu + im.w / 2], gu);
+      im.cv += nudge([im.cv - im.h / 2, im.cv, im.cv + im.h / 2], gv);
+    } else {
+      // the corner held still, and which way the dragged one lies from it
+      const su = d.corner === 1 || d.corner === 2 ? 1 : -1, sv = d.corner < 2 ? 1 : -1;
+      const fu = o.cu - su * o.w / 2, fv = o.cv - sv * o.h / 2;
+      let cu = u + nudge([u], gu), cv = v + nudge([v], gv);
+      let w = Math.max(su * (cu - fu), 0.5), h = Math.max(sv * (cv - fv), 0.5);
+      if (!e.shiftKey) {
+        // keep its shape: go by whichever side moved further, unless only that one snapped
+        const r = o.h / o.w;
+        if (w * r >= h) h = w * r; else w = h / r;
+      }
+      im.w = w; im.h = h;
+      im.cu = fu + su * w / 2; im.cv = fv + sv * h / 2;
+    }
+    l.images[d.view] = im;
+    this.st.save();
+    this.render();
+  }
+
+  /** The grid on a view: faint lines at the snap spacing (coarser when zoomed out), every 10th darker. */
+  private gridLines(view: ViewName, b: Box2): string {
+    let step = this.st.p.grid > 0 ? this.st.p.grid : (this.st.p.units === 'in' ? 2.54 : 1);
+    let major = 10;
+    while (step * this.zoom < 7) { step *= 10; }
+    const [ua, va] = this.fromSheet(view, b.x, b.y + b.h), [ub, vb] = this.fromSheet(view, b.x + b.w, b.y);
+    const u0 = Math.min(ua, ub), u1 = Math.max(ua, ub), v0 = Math.min(va, vb), v1 = Math.max(va, vb);
+    let minor = '', big = '';
+    const k0 = Math.ceil(u0 / step - 1e-9), k1 = Math.floor(u1 / step + 1e-9);
+    for (let k = k0; k <= k1 && k - k0 < 2000; k++) {
+      const [gx] = this.toSheet(view, k * step, 0);
+      const seg = `M${gx.toFixed(3)} ${b.y}V${b.y + b.h}`;
+      if (k % major === 0) big += seg; else minor += seg;
+    }
+    const j0 = Math.ceil(v0 / step - 1e-9), j1 = Math.floor(v1 / step + 1e-9);
+    for (let j = j0; j <= j1 && j - j0 < 2000; j++) {
+      const [, gy] = this.toSheet(view, 0, j * step);
+      const seg = `M${b.x} ${gy.toFixed(3)}H${b.x + b.w}`;
+      if (j % major === 0) big += seg; else minor += seg;
+    }
+    return `<path class="ds-grid" d="${minor}"/><path class="ds-grid ds-grid-major" d="${big}"/>`;
   }
 
   private finishBox(d: Extract<Drag, { kind: 'box' }>) {
@@ -1218,7 +1322,7 @@ export class Sheet {
         return;
       }
       if (h.kind === 'point') this.pathPick = { id: f.id, i: h.i };
-      this.drag = { kind: 'path', id: f.id, view, i: h.i, which: h.kind === 'handle' ? h.which : null, orig: JSON.stringify(this.st.p), started: false, sx: e.clientX, sy: e.clientY };
+      this.drag = { kind: 'path', id: f.id, view, i: h.i, which: h.kind === 'handle' ? h.which : null, orig: this.st.text(), started: false, sx: e.clientX, sy: e.clientY };
       this.render();
       return;
     }
@@ -1511,7 +1615,9 @@ export class Sheet {
   private hoverAt(x: number, y: number, alt: boolean) {
     const view = this.viewAt(x, y);
     let h: string | null = null, cur = '';
-    if (view && (this.st.tool === 'select' || this.st.tool === 'rotate' || this.st.tool === 'scale')) {
+    const ph = this.st.sketchEdit && this.st.tool === 'select' ? this.picAt(x, y) : null;
+    if (ph) cur = ph.corner < 0 ? 'move' : ph.corner % 2 ? 'nesw-resize' : 'nwse-resize';
+    else if (view && (this.st.tool === 'select' || this.st.tool === 'rotate' || this.st.tool === 'scale')) {
       const [u, v] = this.fromSheet(view, x, y);
       const hd = this.st.tool === 'select' ? this.handleAt(view, u, v) : null;
       if (this.rotateCornerAt(view, u, v) && !hd) cur = CURSORS.rotate;
@@ -1690,6 +1796,8 @@ export class Sheet {
     }
 
     const selected = new Set(st.sels);
+    // any object layer with its own line colour or see-through: lines drawn per shape in their layer's colour
+    const tinted = layersOf(p).some((l) => l.kind === 'object' && l.show && (!!l.color || l.opacity < 1));
     for (const view of p.views) {
       const b = this.placed[view].box;
       // the active view (the last one clicked): paste and Insert… land on it
@@ -1702,12 +1810,38 @@ export class Sheet {
         const [x0, y0] = this.toSheet(view, lo[0], hi[1]), [x1, y1] = this.toSheet(view, hi[0], lo[1]);
         parts.push(`<rect class="ds-area" x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}"/>`);
       }
+      if (st.viewOpts.grid) parts.push(this.gridLines(view, b));
+      // sketch layers: this view's picture from each, under the drawing
+      for (const l of layersOf(p)) {
+        const im = l.kind === 'sketch' && l.show ? l.images?.[view] : undefined;
+        const url = im ? pictureUrl(im.img, p.images?.[im.img]) : '';
+        if (!im || !url) continue;
+        const [ix, iy] = this.toSheet(view, im.cu - im.w / 2, im.cv + im.h / 2);
+        parts.push(`<image class="ds-pic" href="${url}" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}" opacity="${l.opacity}" preserveAspectRatio="none"/>`);
+        if (st.sketchEdit === l.id) {
+          const s = px(HANDLE_PX);
+          parts.push(`<rect class="ds-pic-frame" x="${ix}" y="${iy}" width="${im.w}" height="${im.h}"/>`
+            + [[ix, iy], [ix + im.w, iy], [ix + im.w, iy + im.h], [ix, iy + im.h]].map(([cx, cy]) => `<rect class="ds-handle" x="${cx - s}" y="${cy - s}" width="${2 * s}" height="${2 * s}"/>`).join(''));
+        }
+      }
       const ve = built?.views[view];
       const hat = built?.hatch?.[view];
       if (hat?.length && sectionIn(p, view)) parts.push(`<path class="ds-hatch" fill="url(#ds-hatch)" fill-rule="evenodd" d="${hat.map((l) => path(view, l, true)).join('')}"/>`);
       if (ve) {
         if (ve.hidden.length && st.viewOpts.hidden) parts.push(`<path class="ds-hidden" stroke-dasharray="6 4" d="${ve.hidden.map((l) => path(view, l)).join('')}"/>`);
-        parts.push(`<path class="ds-visible" d="${ve.visible.map((l) => path(view, l)).join('')}"/>`);
+        parts.push(`<path class="ds-visible${tinted ? ' ds-visible-soft' : ''}" d="${ve.visible.map((l) => path(view, l)).join('')}"/>`);
+      }
+      // object layers with their own colour or see-through: each shape's outline in it
+      if (tinted) {
+        for (const f of p.features) {
+          if (!isShape(f)) continue;
+          const l = layerOf(p, f);
+          if (!l.show) continue;
+          const polys = this.outlines(view, f.id);
+          if (polys.length) parts.push(`<path class="ds-laypath" stroke="${l.color || '#111'}" stroke-opacity="${l.opacity}" d="${polys.map((q) => path(view, q, true)).join('')}"/>`);
+        }
+        const body = this.outline(view, 'stock');
+        if (body) parts.push(`<path class="ds-laypath" stroke="#111" d="${path(view, body, true)}"/>`);
       }
       // features that aren't plain geometry: sketches, ones that do nothing, ones that failed
       for (const f of p.features) {
@@ -1953,6 +2087,8 @@ export class Sheet {
     // dimensions
     this.dimHits = [];
     for (const dm of p.dims || []) {
+      const tf = dm.target === 'stock' ? null : st.feature(dm.target);
+      if (tf && !shown(p, tf)) continue;
       const g = this.dimGeom(dm);
       if (!g) continue;
       const v = dm.view;
