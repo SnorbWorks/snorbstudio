@@ -2,7 +2,7 @@
 // of hole needs (clearance, tapped, heat-set insert, counterbore,
 // countersink, nut trap). All mm. Nothing here touches the DOM or OpenCASCADE.
 
-export type HoleKind = 'clear' | 'tap' | 'insert' | 'cbore' | 'csk' | 'nut';
+export type HoleKind = 'clear' | 'tap' | 'insert' | 'cbore' | 'csk' | 'nut' | 'shaft';
 export type HoleFit = 'close' | 'normal' | 'loose';
 
 export interface HoleSpec {
@@ -16,7 +16,21 @@ export interface HoleSpec {
   nutDepth: number;      // nut trap: how deep
   nutRot: number;        // nut trap: turned, degrees
   insertLen: number;     // heat-set insert length (the hole goes this deep plus a little)
+  flats?: 1 | 2;         // shaft: one flat (a D) or two (a double D)
+  flatAF?: number;       // shaft: across the flat(s): one flat, flat to the far side; two, flat to flat
 }
+
+/** Common motor and knob shafts with flats (size keys for the shaft kind). */
+export interface Shaft { label: string; d: number; flats: 1 | 2; af: number }
+export const SHAFTS: Record<string, Shaft> = {
+  s3d:  { label: '3 mm D (N20 gearmotor)',        d: 3,    flats: 1, af: 2.5 },
+  s5d:  { label: '5 mm D (NEMA 17 stepper)',       d: 5,    flats: 1, af: 4.5 },
+  s5dd: { label: '5 mm double D (28BYJ-48 stepper)', d: 5,  flats: 2, af: 3 },
+  s6d:  { label: '6 mm D (pots, knobs)',            d: 6,    flats: 1, af: 4.5 },
+  s635d: { label: '¼" D (NEMA 23 stepper)',         d: 6.35, flats: 1, af: 5.8 },
+  s8d:  { label: '8 mm D (NEMA 23 stepper)',        d: 8,    flats: 1, af: 7.5 },
+};
+export const SHAFT_ORDER = ['s3d', 's5d', 's5dd', 's6d', 's635d', 's8d'];
 
 export interface Screw {
   label: string;
@@ -46,11 +60,20 @@ export const SCREWS: Record<string, Screw> = {
 export const SCREW_ORDER = ['M2', 'M2_5', 'M3', 'M4', 'M5', 'M6', 'n4', 'n6', 'n8', 'q20'];
 
 export const KIND_LABEL: Record<HoleKind, string> = {
-  clear: 'Clearance', tap: 'Tapped', insert: 'Heat-set insert', cbore: 'Counterbore', csk: 'Countersink', nut: 'Nut trap',
+  clear: 'Clearance', tap: 'Tapped', insert: 'Heat-set insert', cbore: 'Counterbore', csk: 'Countersink', nut: 'Nut trap', shaft: 'D shaft',
 };
 
 /** A hole spec with every size worked out from the screw table (custom keeps its own Ø). */
 export function holeFromTable(size: string, kind: HoleKind, fit: HoleFit = 'normal', keep?: Partial<HoleSpec>): HoleSpec {
+  if (kind === 'shaft') {
+    // a shaft: its own sizes (a preset, or what it was: a screw's size as a plain round shaft to start)
+    const sh = SHAFTS[size];
+    const d = sh ? sh.d : keep?.d ?? 5;
+    const flats = sh ? sh.flats : keep?.flats ?? 1;
+    const af = sh ? sh.af : keep?.flatAF && keep.flatAF < d ? keep.flatAF : +(d * 0.9).toFixed(2);
+    return { size: sh ? size : 'custom', kind, fit, d, headD: keep?.headD ?? d * 1.8, headDepth: keep?.headDepth ?? d,
+      nutAF: keep?.nutAF ?? d * 1.7, nutDepth: keep?.nutDepth ?? d * 0.8, nutRot: keep?.nutRot ?? 0, insertLen: keep?.insertLen ?? d * 1.6, flats, flatAF: af };
+  }
   const s = SCREWS[size];
   const fi = fit === 'close' ? 0 : fit === 'loose' ? 2 : 1;
   if (!s) {
@@ -79,6 +102,7 @@ export function holeOuterD(h: HoleSpec, fit = 0): number {
 
 /** A short name: "M3 clearance", "M3 heat-set insert". */
 export function holeLabel(h: HoleSpec): string {
+  if (h.kind === 'shaft') return `Ø${+h.d.toFixed(2)} ${h.flats === 2 ? 'double D' : 'D'} shaft`;
   const size = SCREWS[h.size]?.label ?? `Ø${+h.d.toFixed(2)}`;
   return `${size} ${KIND_LABEL[h.kind].toLowerCase()}`;
 }
@@ -88,4 +112,26 @@ export function hexPoints(cu: number, cv: number, af: number, rotDeg: number): [
   const R = af / 2 / Math.cos(Math.PI / 6);
   const a0 = (rotDeg * Math.PI) / 180;
   return Array.from({ length: 6 }, (_, k) => [cu + R * Math.cos(a0 + (k * Math.PI) / 3), cv + R * Math.sin(a0 + (k * Math.PI) / 3)] as [number, number]);
+}
+
+/**
+ * A D shaft's outline round (cu, cv): a circle of radius R with one flat
+ * (on the −u side, `af` from the far side) or two (`af` apart), turned rotDeg.
+ * fit grows it all evenly.
+ */
+export function shaftPoints(cu: number, cv: number, h: HoleSpec, fit = 0, segs = 48): [number, number][] {
+  const R = (h.d + fit) / 2;
+  const af = Math.min((h.flatAF ?? h.d) + fit, h.d + fit);
+  const two = h.flats === 2;
+  const c = two ? af / 2 : af - R;              // the flat(s) this far from the centre
+  const pts: [number, number][] = [];
+  const arc = (a0: number, a1: number) => {
+    const n = Math.max(2, Math.ceil((segs * (a1 - a0)) / (2 * Math.PI)));
+    for (let i = 0; i <= n; i++) { const a = a0 + ((a1 - a0) * i) / n; pts.push([R * Math.cos(a), R * Math.sin(a)]); }
+  };
+  if (!(c > -R && c < R)) arc(0, 2 * Math.PI * (1 - 1 / segs));      // no flat that fits: round
+  else if (!two) { const p = Math.acos(-c / R); arc(-p, p); }       // all of it right of x = −c
+  else { const p = Math.acos(c / R); arc(p, Math.PI - p); arc(Math.PI + p, 2 * Math.PI - p); }
+  const a = ((h.nutRot || 0) * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
+  return pts.map(([x, y]) => [cu + x * ca - y * sa, cv + x * sa + y * ca] as [number, number]);
 }

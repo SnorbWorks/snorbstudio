@@ -1,7 +1,7 @@
 // The hole box: which screw, what kind of hole, how tight, how deep, with a
 // cut-away drawing of the hole so the kind is obvious at a glance.
 
-import { type HoleSpec, type HoleKind, type HoleFit, SCREWS, SCREW_ORDER, KIND_LABEL, holeFromTable } from './holes.js';
+import { type HoleSpec, type HoleKind, type HoleFit, SCREWS, SCREW_ORDER, SHAFTS, SHAFT_ORDER, KIND_LABEL, holeFromTable, shaftPoints } from './holes.js';
 
 export interface HoleDialogOpts {
   hole: HoleSpec;
@@ -16,7 +16,7 @@ export interface HoleDialogOpts {
   cancel(): void;
 }
 
-const KINDS: HoleKind[] = ['clear', 'tap', 'insert', 'cbore', 'csk', 'nut'];
+const KINDS: HoleKind[] = ['clear', 'tap', 'insert', 'cbore', 'csk', 'nut', 'shaft'];
 const KIND_HINT: Record<HoleKind, string> = {
   clear: 'The screw passes through freely.',
   tap: 'Smaller than the screw: it cuts its own thread in the plastic.',
@@ -24,6 +24,7 @@ const KIND_HINT: Record<HoleKind, string> = {
   cbore: 'A socket-head screw sinks in flush.',
   csk: 'A flat-head (90°) screw sinks in flush.',
   nut: 'A hex pocket on the far end holds a nut.',
+  shaft: 'Round with a flat side (or two) for a motor or knob shaft, so it can’t spin.',
 };
 
 export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
@@ -103,12 +104,15 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     title.textContent = o.isNew ? 'New hole' : o.count > 1 ? `${o.count} holes` : 'Hole';
     kids.push(title);
 
-    // screw size: a dropdown of the table plus Custom
+    // screw size (or shaft): a dropdown of the table plus Custom
+    const shaft = h.kind === 'shaft';
     const sel = document.createElement('select');
-    sel.innerHTML = SCREW_ORDER.map((k) => `<option value="${k}">${SCREWS[k].label}${k.startsWith('n') || k === 'q20' ? '' : ' metric'}</option>`).join('') + '<option value="custom">Custom size</option>';
-    sel.value = SCREWS[h.size] ? h.size : 'custom';
+    sel.innerHTML = shaft
+      ? SHAFT_ORDER.map((k) => `<option value="${k}">${SHAFTS[k].label}</option>`).join('') + '<option value="custom">Custom size</option>'
+      : SCREW_ORDER.map((k) => `<option value="${k}">${SCREWS[k].label}${k.startsWith('n') || k === 'q20' ? '' : ' metric'}</option>`).join('') + '<option value="custom">Custom size</option>';
+    sel.value = (shaft ? SHAFTS[h.size] : SCREWS[h.size]) ? h.size : 'custom';
     sel.onchange = () => { retable(sel.value, h.kind, h.fit); render(); };
-    kids.push(field('Screw', sel));
+    kids.push(field(shaft ? 'Shaft' : 'Screw', sel));
 
     // the kind, as picture buttons
     const kinds = document.createElement('div');
@@ -119,7 +123,13 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
       b.className = k === h.kind ? 'active' : '';
       b.title = KIND_HINT[k];
       b.innerHTML = `${kindIcon(k)}<span>${KIND_LABEL[k]}</span>`;
-      b.onclick = () => { retable(h.size, k, h.fit); render(); };
+      // to or from a shaft: start from a matching size (a shaft about the screw's size, a screw near the shaft's)
+      b.onclick = () => {
+        let size = h.size;
+        if (k === 'shaft' && !SHAFTS[size]) size = SHAFT_ORDER.reduce((a, c) => (Math.abs(SHAFTS[c].d - h.d) < Math.abs(SHAFTS[a].d - h.d) ? c : a), SHAFT_ORDER[0]);
+        if (k !== 'shaft' && h.kind === 'shaft') size = SCREW_ORDER.reduce((a, c) => (Math.abs(SCREWS[c].d - h.d) < Math.abs(SCREWS[a].d - h.d) ? c : a), SCREW_ORDER[0]);
+        retable(size, k, h.fit); render();
+      };
       kinds.appendChild(b);
     }
     kids.push(kinds);
@@ -137,7 +147,22 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     if (!through) kids.push(field('Depth', num(depth, (v) => { depth = v; }, 0.1), unit));
 
     kids.push(head('Sizes'));
-    kids.push(field('Hole Ø', num(h.d, (v) => { h = { ...h, d: v, size: 'custom' }; }, 0.1), unit));
+    kids.push(field(shaft ? 'Shaft Ø' : 'Hole Ø', num(h.d, (v) => { h = { ...h, d: v, size: 'custom' }; }, 0.1), unit));
+    if (shaft) {
+      kids.push(field('Flats', seg([['1', 'One (D)'], ['2', 'Two (double D)']], String(h.flats ?? 1), (v) => {
+        const n = v === '2' ? 2 : 1;
+        // keep the flats where they'd sensibly be: one flat a little off, two a good bit in
+        if (n !== (h.flats ?? 1)) h = { ...h, flats: n, size: 'custom', flatAF: +(h.d * (n === 2 ? 0.6 : 0.9)).toFixed(2) };
+      })));
+      kids.push(field(h.flats === 2 ? 'Flat to flat' : 'Flat to far side', num(h.flatAF ?? h.d * 0.9, (v) => { if (v < h.d) h = { ...h, flatAF: v, size: 'custom' }; }, 0.1), unit));
+      const rot = document.createElement('input');
+      rot.type = 'number'; rot.step = 'any'; rot.value = String(+(h.nutRot || 0).toFixed(2));
+      rot.addEventListener('change', () => { const v = parseFloat(rot.value); if (Number.isFinite(v)) { h = { ...h, nutRot: v }; render(); } });
+      rot.addEventListener('keydown', (e) => e.stopPropagation());
+      const tf = field('Turned', rot, '°');
+      tf.title = 'Degrees anticlockwise; at 0 the flat is on the left';
+      kids.push(tf);
+    }
     if (h.kind === 'cbore') {
       kids.push(field('Counterbore Ø', num(h.headD, (v) => { h = { ...h, headD: v }; }, 0.1), unit));
       kids.push(field('Counterbore depth', num(h.headDepth, (v) => { h = { ...h, headDepth: v }; }, 0.1), unit));
@@ -163,11 +188,11 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     kids.push(fitBox);
 
     const g = fit ? o.partFit : 0;
-    kids.push(note(`Made Ø ${toU(h.d + g).toFixed(inch ? 3 : 2)} ${unit}${g ? ` (Ø ${toU(h.d).toFixed(inch ? 3 : 2)} + printer fit)` : ''}.`));
+    kids.push(note(`Made Ø ${toU(h.d + g).toFixed(inch ? 3 : 2)} ${unit}${shaft ? `, ${toU((h.flatAF ?? h.d) + g).toFixed(inch ? 3 : 2)} ${unit} across the flat${h.flats === 2 ? 's' : ''}` : ''}${g ? (shaft ? ' (sizes + printer fit)' : ` (Ø ${toU(h.d).toFixed(inch ? 3 : 2)} + printer fit)`) : ''}.`));
 
     const pic = document.createElement('div');
     pic.className = 'ds-hole-pic';
-    pic.innerHTML = sectionSvg(h, through);
+    pic.innerHTML = shaft ? shaftSvg(h) : sectionSvg(h, through);
     kids.push(pic);
 
     const foot = document.createElement('div');
@@ -197,7 +222,10 @@ function kindIcon(k: HoleKind): string {
     cbore: '<path d="M8 6v5h3v11h6V11h3V6z"/>',
     csk: '<path d="M7 6l4 5v11h6V11l4-5z"/>',
     nut: '<path d="M11 6h6v11h3v5H8v-5h3z"/>',
+    shaft: '',
   };
+  // the shaft: seen end on, a D
+  if (k === 'shaft') return '<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><rect x="2" y="2" width="24" height="24" fill="currentColor" opacity=".18"/><path d="M10 7.3h3.5a6.7 6.7 0 1 1 0 13.4H10z" fill="var(--bg2)"/></svg>';
   return `<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">${wall}<g fill="var(--bg2)">${shapes[k]}</g></svg>`;
 }
 
@@ -225,5 +253,19 @@ function sectionSvg(h: HoleSpec, through: boolean): string {
     <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--card)"/><path d="M0 0v6" stroke="currentColor" stroke-width=".7" opacity=".45"/></pattern></defs>
     ${plate}<path d="${path}" fill="var(--bg2)" stroke="var(--accent)" stroke-width="1.4"/>${axis}
     <text x="${cx}" y="${Y(T) + 11}" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">cut away · ${through ? 'through' : 'blind'}</text>
+  </svg>`;
+}
+
+/** A shaft hole seen end on, to scale, with its sizes. */
+function shaftSvg(h: HoleSpec): string {
+  const pts = shaftPoints(0, 0, h, 0, 96);
+  const k = 70 / h.d, cx = 130, cy = 52;
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${(cx + x * k).toFixed(1)} ${(cy - y * k).toFixed(1)}`).join('') + 'Z';
+  const circle = `<circle cx="${cx}" cy="${cy}" r="${(h.d / 2) * k}" fill="none" stroke="currentColor" stroke-width=".6" stroke-dasharray="3 3" opacity=".5"/>`;
+  return `<svg viewBox="0 0 260 112" width="100%" height="112">
+    <rect x="70" y="2" width="120" height="100" rx="4" fill="var(--card)" stroke="currentColor" stroke-width=".6" opacity=".9"/>
+    ${circle}<path d="${d}" fill="var(--bg2)" stroke="var(--accent)" stroke-width="1.4"/>
+    <path d="M${cx - 6} ${cy}h12M${cx} ${cy - 6}v12" stroke="currentColor" stroke-width=".6" opacity=".6"/>
+    <text x="${cx}" y="110" text-anchor="middle" font-size="9" fill="currentColor" opacity=".7">seen end on · Ø${+h.d.toFixed(2)} · ${+(h.flatAF ?? h.d).toFixed(2)} across</text>
   </svg>`;
 }

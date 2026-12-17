@@ -113,8 +113,11 @@ export class State {
     fn(this.p);
     // new shapes go on the layer being drawn on (pasted ones too, unless their layer is one of this part's)
     if (this.p.layers?.length) {
-      const lay = drawLayer(this.p).id, ok = new Set(this.p.layers.filter((l) => l.kind === 'object').map((l) => l.id));
-      for (const f of this.p.features) if (!before.has(f.id) && !(f.layer && ok.has(f.layer))) f.layer = lay;
+      const dl = drawLayer(this.p), lay = dl.id, ok = new Set(this.p.layers.filter((l) => l.kind === 'object').map((l) => l.id));
+      let put = 0;
+      for (const f of this.p.features) if (!before.has(f.id) && !(f.layer && ok.has(f.layer))) { f.layer = lay; put++; }
+      // drawing on a hidden layer: show it, or what was just drawn would vanish
+      if (put && !dl.show) { const l = this.p.layers.find((x) => x.id === lay); if (l) l.show = true; }
     }
     this.changed();
   }

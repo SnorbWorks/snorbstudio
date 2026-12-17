@@ -197,7 +197,13 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   its real size: scaled about where the drag began) and **Straighten** (drag
   along an edge, then pick ↻ clockwise / ↺ counterclockwise to the next
   level/upright, or type the angle the line should be at; turned about the
-  line's middle); `sheet.startCalib`, Esc cancels. Views tab: Show the grid + its spacing
+  line's middle); `sheet.startCalib`, Esc cancels.
+- **D shaft holes** (owner, 2026-12-17): hole kind `shaft` (holes.ts
+  `SHAFTS` presets: N20, NEMA 17/23, 28BYJ-48 double D, pots) with `flats`
+  1 or 2 and `flatAF` (one flat: flat to far side; two: flat to flat, the
+  usual shaft spec), turned by `nutRot` (0 = flat on the left). Printer fit
+  grows the Ø and the across-flats alike. `shaftPoints` makes the outline for
+  the sheet and the cutter. Drawing on a hidden layer turns it back on. Views tab: Show the grid + its spacing
   (= the snap, `p.grid`). `design/test/layers.test.mjs`.
 
 ## Two printers on one Pi (since 2026-12-06)

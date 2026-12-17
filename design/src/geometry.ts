@@ -8,7 +8,7 @@ import {
 import type { Drawing } from 'replicad';
 import type { Feature, Op, P2, Project, Vec3, ViewName } from './model.js';
 import { shellCavity, canRevolve, revolveCrosses, canTeardrop, teardropPoints, upIn, bulgeMid, cornerRadii, depthRange, farDepth, fitOf, nearDepth, fromRef, gearProfile, hasArcs, instances, into, isShape, polyPath, roundCorner, slotPath, verts } from './model.js';
-import { hexPoints } from './holes.js';
+import { hexPoints, shaftPoints } from './holes.js';
 import { joinLines } from './dxf.js';
 import type { Section } from './section.js';
 import { pitchRadius, outerRadius, gearPath, placePath, type Path } from './gears.js';
@@ -214,6 +214,11 @@ function holeSolid(f: Feature, p: Project, lo: number, hi: number): Solid | null
   };
   const R = (h.d + fit) / 2;
   const face = f.d0;
+  // a shaft: round with a flat or two, so the shaft can't spin in it
+  if (h.kind === 'shaft') {
+    const a = Math.min(face + out * 0.5, inn < 0 ? lo : hi), b = Math.max(face + out * 0.5, inn < 0 ? lo : hi);
+    return polyline(shaftPoints(f.cu, f.cv, h, fit, 96) as P2[]).sketchOnPlane(plane(a)).extrude(b - a);
+  }
   // the bore, poking 0.5 mm out past the face so it never leaves a skin
   let tool: Solid = disc(R, face + out * 0.5, inn < 0 ? lo : hi);
   if (h.kind === 'cbore' && h.headD > 0 && h.headDepth > 0) {

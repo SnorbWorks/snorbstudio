@@ -119,3 +119,25 @@ test('printer fit on a drawn outline offsets it outward', () => {
   const per = 6 + 2 * Math.hypot(3, 6);
   assert.ok(base - grown > per * 0.2 * 20 * 0.95, `${base - grown}`);
 });
+
+// a circle less the slice beyond a line c from its centre
+const segment = (R, c) => R * R * Math.acos(c / R) - c * Math.sqrt(R * R - c * c);
+
+test('D shaft hole: round with one flat (5 mm, 4.5 across)', () => {
+  const h = holeFromTable('s5d', 'shaft');
+  assert.equal(h.d, 5); assert.equal(h.flatAF, 4.5); assert.equal(h.flats, 1);
+  const r = build(cube([hole(h)], { fit: 0 }));
+  close(r.volume, BLOCK - (disc(5) - segment(2.5, 2)) * 20, 0.5);
+  // its outline on the sheet: the flat on the left, 2 mm from the centre
+  const xs = profile(hole(h)).map((q) => q[0]);
+  close(Math.min(...xs), -2, 1e-6); close(Math.max(...xs), 2.5, 0.01);
+});
+
+test('double D shaft hole, with printer fit, turned 90°', () => {
+  const h = { ...holeFromTable('s5dd', 'shaft'), nutRot: 90 };
+  const r = build(cube([hole(h)], { fit: 0.2 }));
+  // fit: Ø5.2, 3.2 across the flats
+  close(r.volume, BLOCK - (disc(5.2) - 2 * segment(2.6, 1.6)) * 20, 0.5);
+  const ys = profile(hole(h)).map((q) => q[1]);           // turned: the flats are top and bottom
+  close(Math.max(...ys), 1.5, 1e-6);
+});

@@ -4,7 +4,7 @@ import { copiesOf, differs, members } from './components.js';
 import type { Dim, Feature, MeasureGuide, Vec3 } from './model.js';
 import { presetOf } from './newpartdialog.js';
 import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, type RevolveSide } from './model.js';
-import { holeLabel, KIND_LABEL, SCREWS } from './holes.js';
+import { holeLabel, KIND_LABEL, SCREWS, SHAFTS } from './holes.js';
 import { rememberFit, calibratedFit, align, distribute, selectionUnits, type AlignHow } from './state.js';
 import { pitchRadius, outerRadius } from './gears.js';
 import { VIEWS, axisOf } from './views.js';
@@ -711,12 +711,13 @@ export class Panel {
     const st = this.st;
     const fit = takesFit(f) ? (st.p.fit ?? 0) : 0;
     const fmt = (mm: number) => `${this.toUnits(mm).toFixed(st.p.precision)} ${st.p.units}`;
-    const lines = [`${SCREWS[h.size]?.label ?? 'Custom'} · ${KIND_LABEL[h.kind]}${h.kind === 'clear' || h.kind === 'cbore' || h.kind === 'csk' || h.kind === 'nut' ? ` (${h.fit} fit)` : ''}`,
+    const lines = [`${h.kind === 'shaft' ? (SHAFTS[h.size]?.label ?? 'Custom') : SCREWS[h.size]?.label ?? 'Custom'} · ${KIND_LABEL[h.kind]}${h.kind === 'clear' || h.kind === 'cbore' || h.kind === 'csk' || h.kind === 'nut' ? ` (${h.fit} fit)` : ''}`,
       `Hole Ø ${fmt(h.d)}${fit ? `, made ${fmt(h.d + fit)} for the printer` : ''}`];
     if (h.kind === 'cbore') lines.push(`Counterbore Ø ${fmt(h.headD)} × ${fmt(h.headDepth)} deep`);
     if (h.kind === 'csk') lines.push(`Countersink Ø ${fmt(h.headD)}, 90°`);
     if (h.kind === 'nut') lines.push(`Nut pocket ${fmt(h.nutAF)} across flats × ${fmt(h.nutDepth)} deep, on the far end`);
     if (h.kind === 'insert') lines.push(`For an insert ${fmt(h.insertLen)} long`);
+    if (h.kind === 'shaft') lines.push(`${h.flats === 2 ? 'Two flats' : 'One flat'}, ${fmt(h.flatAF ?? h.d)} across${fit ? ` (made ${fmt((h.flatAF ?? h.d) + fit)})` : ''}${h.nutRot ? `, turned ${+h.nutRot.toFixed(1)}°` : ''}`);
     return [this.h('Hole'), ...lines.map((l) => this.h(l, 'ds-note')),
       this.button('Edit hole…', () => this.hooks.hole(f.id), 'btn sm'),
       this.check('Add printer fit', takesFit(f), (on) => { f.fit = on; }, 'Make it bigger across by the part’s printer fit (Sheet › Printer fit)')];

@@ -64,3 +64,10 @@ test('pictures stay out of undo and the autosave, and survive undo', () => {
   st.p.images.old = 'data:image/png;base64,BBBB';
   assert.deepEqual(Object.keys(forSave(st.p).images), ['k1']);   // only the pictures in use are saved
 });
+
+test('drawing on a hidden layer shows it again', () => {
+  const st = fresh();
+  st.change((p) => { ensureLayers(p).push({ id: 'b', name: 'Layer 2', kind: 'object', show: false, opacity: 1 }); p.layer = 'b'; });
+  st.change((p) => { p.features.push(shape('n')); });
+  assert.equal(st.p.layers.find((l) => l.id === 'b').show, true);
+});

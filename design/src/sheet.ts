@@ -1382,7 +1382,11 @@ export class Sheet {
    */
   private placeHole(view: ViewName, u: number, v: number, dragged: number) {
     let spec = { ...this.st.lastHole };
-    if (dragged > 1) {
+    if (dragged > 1 && spec.kind === 'shaft') {
+      // a shaft hole dragged out: that size across, the flat in proportion
+      const d = Math.round(dragged * 10) / 10, k = d / spec.d;
+      spec = { ...spec, size: 'custom', d, flatAF: +((spec.flatAF ?? spec.d * 0.9) * k).toFixed(2) };
+    } else if (dragged > 1) {
       let best = spec.size, err = Infinity;
       for (const k of SCREW_ORDER) { const e = Math.abs(SCREWS[k].clear[1] - dragged); if (e < err) { err = e; best = k; } }
       spec = holeFromTable(best, spec.kind, spec.fit, spec);

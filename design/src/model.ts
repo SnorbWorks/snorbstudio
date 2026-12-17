@@ -4,7 +4,7 @@
 import { VIEWS } from './views.js';
 import type { Section } from './section.js';
 import { type GearSpec, gearOutline, rackOutline, outerRadius, pitchRadius, place } from './gears.js';
-import { type HoleSpec, holeOuterD } from './holes.js';
+import { type HoleSpec, holeOuterD, shaftPoints } from './holes.js';
 
 export type ViewName = 'top' | 'front' | 'right' | 'left' | 'back' | 'bottom';
 export type Vec3 = [number, number, number];
@@ -478,7 +478,7 @@ export function teardropPoints(cu: number, cv: number, R: number, up: P2, segs =
 }
 
 export function profile(f: Feature, segs = 48): P2[] {
-  if (f.teardrop && canTeardrop(f)) {
+  if (f.teardrop && canTeardrop(f) && !(f.type === 'hole' && f.hole?.kind === 'shaft')) {
     const R = f.type === 'hole' && f.hole ? f.hole.d / 2 : f.r;
     return teardropPoints(f.cu, f.cv, R, upIn(f.view)!, segs);
   }
@@ -487,6 +487,7 @@ export function profile(f: Feature, segs = 48): P2[] {
   }
   if (f.type === 'gear' && f.gear) return gearProfile(f).outer;
   if (f.type === 'hole' && f.hole) {
+    if (f.hole.kind === 'shaft') return shaftPoints(f.cu, f.cv, f.hole, 0, segs);
     const R = f.hole.d / 2;
     return Array.from({ length: segs }, (_, i) => [f.cu + R * Math.cos((i / segs) * 2 * Math.PI), f.cv + R * Math.sin((i / segs) * 2 * Math.PI)] as P2);
   }
