@@ -195,8 +195,9 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   degrees anticlockwise; ⇧ 15° steps), or type it in the ∠ box.
   Each picture has **Calibrate** (drag across something of known size, type
   its real size: scaled about where the drag began) and **Straighten** (drag
-  along an edge that should be level/upright: turned the least to make it
-  so, about the line's middle); `sheet.startCalib`, Esc cancels. Views tab: Show the grid + its spacing
+  along an edge, then pick ↻ clockwise / ↺ counterclockwise to the next
+  level/upright, or type the angle the line should be at; turned about the
+  line's middle); `sheet.startCalib`, Esc cancels. Views tab: Show the grid + its spacing
   (= the snap, `p.grid`). `design/test/layers.test.mjs`.
 
 ## Two printers on one Pi (since 2026-12-06)

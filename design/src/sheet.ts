@@ -113,7 +113,7 @@ export class Sheet {
   /** Calibrate: measure across something on this sketch picture, then type what it really is; the picture is scaled to match. */
   /** Straighten (mode 'level'): drag along an edge that should be level or upright; the picture turns so it is. */
   calib: { layer: string; view: ViewName; mode: 'scale' | 'level'; a?: P2; b?: P2 } | null = null;
-  private calibInput: HTMLInputElement | null = null;
+  private calibInput: HTMLElement | null = null;
   private hoverEdge: number | null = null;       // the edge tool: built edge under the pointer
   private dimHits: { id: string; view: ViewName; x: number; y: number; w: number; h: number }[] = [];
   private dimInput: HTMLInputElement | null = null;
@@ -1004,8 +1004,7 @@ export class Sheet {
     }
     if (d.kind === 'calib') {
       if (Math.hypot(d.u1 - d.u0, d.v1 - d.v0) * this.zoom < 4) { this.onNote('Calibrate: drag across something on the picture whose real size you know (a hole, an edge).'); this.render(); return; }
-      if (this.calib?.mode === 'level') this.straighten([d.u0, d.v0], [d.u1, d.v1]);
-      else if (this.calib) { this.calib.a = [d.u0, d.v0]; this.calib.b = [d.u1, d.v1]; this.askCalib(); }
+      if (this.calib) { this.calib.a = [d.u0, d.v0]; this.calib.b = [d.u1, d.v1]; if (this.calib.mode === 'level') this.askStraighten(); else this.askCalib(); }
       this.render();
       return;
     }
@@ -1165,23 +1164,69 @@ export class Sheet {
     this.render();
   }
 
-  /** Straighten: turn the picture (about the line's middle) by the least that makes the line level or upright. */
-  private straighten(a: P2, b: P2) {
-    const c = this.calib!;
+  /**
+   * Straighten, after the line is drawn: a box by it asks which way —
+   * clockwise or anticlockwise to the next level/upright, or to a typed
+   * angle (the line's angle, anticlockwise from level).
+   */
+  private askStraighten() {
+    const c = this.calib;
+    if (!c?.a || !c.b) return;
+    const a = c.a, b = c.b;
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+    const shown = +((((ang % 180) + 180) % 180)).toFixed(1);          // the line's angle, 0–180
+    this.calibInput?.remove();
+    const box = document.createElement('div');
+    box.className = 'ds-straight-pop';
+    box.innerHTML = `<span>Line at ${shown}°. Turn the picture:</span>
+      <button type="button" data-w="cw" title="Clockwise, until the line is level or upright">↻ Clockwise</button>
+      <button type="button" data-w="ccw" title="Anticlockwise, until the line is level or upright">↺ Counterclockwise</button>
+      <label title="Turn until the line is at this angle (degrees, anticlockwise from level), then press Return">To <input type="text" inputmode="decimal" value="${Math.round(shown / 90) * 90 % 180}">°</label>`;
+    const [mx, my] = this.toSheet(c.view, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    const r = this.host.getBoundingClientRect(), sr = this.svg.getBoundingClientRect();
+    box.style.left = `${sr.left - r.left + this.panX + mx * this.zoom}px`;
+    box.style.top = `${sr.top - r.top + this.panY + my * this.zoom + 30}px`;
+    this.host.appendChild(box);
+    this.calibInput = box;
+    this.onNote('Straighten: pick which way to turn the picture, or type the angle the line should be at (Esc cancels).');
+    const inp = box.querySelector('input')!;
+    // the least turn (either way) that puts the line at `want` degrees (or pointing the other way along it)
+    const toAngle = (want: number) => { let t = ((want - ang) % 180 + 180) % 180; if (t > 90) t -= 180; return t; };
+    const go = (turn: number) => {
+      if (Math.abs(turn) < 0.005) { this.endCalib('Straighten: the line is already there, so the picture is unchanged.'); return; }
+      this.turnPic(c, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], turn);
+    };
+    box.querySelectorAll<HTMLButtonElement>('button').forEach((btn) => {
+      btn.onpointerdown = (e) => e.preventDefault();          // keep the box from losing focus first
+      btn.onclick = () => {
+        const eps = 0.005;
+        // to the next multiple of 90° that way (a full quarter turn if it's already square)
+        const turn = btn.dataset.w === 'cw' ? Math.floor((ang - eps) / 90) * 90 - ang : Math.ceil((ang + eps) / 90) * 90 - ang;
+        go(turn);
+      };
+    });
+    inp.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { this.endCalib('Straighten cancelled: the picture is as it was.'); return; }
+      if (ev.key !== 'Enter') return;
+      const want = parseFloat(inp.value.replace(',', '.'));
+      if (!Number.isFinite(want)) { inp.select(); return; }
+      go(toAngle(want));
+    });
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  }
+
+  /** Turn a sketch picture by `turn` degrees (anticlockwise) about a point of its view. */
+  private turnPic(c: NonNullable<Sheet['calib']>, m: P2, turn: number) {
     const l = ensureLayers(this.st.p).find((q) => q.id === c.layer), im = l?.images?.[c.view];
     if (!im) { this.endCalib(); return; }
-    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
-    const turn = Math.round(ang / 90) * 90 - ang;          // to the nearest of level / upright
-    if (Math.abs(turn) < 0.01) { this.endCalib('Straighten: that line is already square, so the picture is unchanged.'); return; }
-    const m: P2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], t = turn * Math.PI / 180;
-    const du = im.cu - m[0], dv = im.cv - m[1];
+    const t = turn * Math.PI / 180, du = im.cu - m[0], dv = im.cv - m[1];
     let rot = (im.rot || 0) + turn;
     rot = +((((rot + 180) % 360) + 360) % 360 - 180).toFixed(3);
     this.st.change(() => {
       l!.images![c.view] = { ...im, rot: rot || undefined, cu: m[0] + du * Math.cos(t) - dv * Math.sin(t), cv: m[1] + du * Math.sin(t) + dv * Math.cos(t) };
     });
-    const what = Math.abs(Math.round(ang / 90) % 2) === 1 ? 'upright' : 'level';
-    this.endCalib(`Picture turned ${+Math.abs(turn).toFixed(2)}° ${turn > 0 ? 'anticlockwise' : 'clockwise'}: that edge is now ${what}. Undo puts it back.`);
+    this.endCalib(`Picture turned ${+Math.abs(turn).toFixed(2)}° ${turn > 0 ? 'counterclockwise' : 'clockwise'}. Undo puts it back.`);
   }
 
   /** After the drag: a box by the measurement for the real size; Return scales the picture about where the drag began. */
@@ -2207,12 +2252,13 @@ export class Sheet {
     // a measurement drawn on the sheet: a line, a dot at each end, the distance in a tag
     const reading = (m: { view: ViewName; a: P2; b: P2 }, cls: string, id?: string) => {
       const [ax, ay] = this.toSheet(m.view, ...m.a), [bx, by] = this.toSheet(m.view, ...m.b);
+      const dot = px(cls.includes('ds-calib') ? 1.5 : 3);      // calibrate / straighten: tiny, to see what's under them
       const lab = this.measureText(m, true), fs = px(11);
       const tw = lab.length * fs * 0.6 + px(8), th = fs * 1.5;
       const tx = (ax + bx) / 2, ty = (ay + by) / 2 - px(14);
       if (id) this.guideHits.push({ id, x: tx - tw / 2, y: ty - th / 2, w: tw, h: th, a: [ax, ay], b: [bx, by] });
       parts.push(`<g class="${cls}"><line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}"/>`
-        + `<circle cx="${ax}" cy="${ay}" r="${px(3)}"/><circle cx="${bx}" cy="${by}" r="${px(3)}"/>`
+        + `<circle cx="${ax}" cy="${ay}" r="${dot}"/><circle cx="${bx}" cy="${by}" r="${dot}"/>`
         + `<rect x="${tx - tw / 2}" y="${ty - th / 2}" width="${tw}" height="${th}" rx="${px(3)}"/>`
         + `<text x="${tx}" y="${ty + fs * 0.36}" font-size="${fs}">${id ? '<title>A measure guide: click to select it, ⌫ deletes it</title>' : ''}${lab}</text></g>`);
     };

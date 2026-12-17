@@ -241,7 +241,7 @@
 .ds-rot-pt { flex: 1; }
 .ds-rot-dialog .ds-field { grid-template-columns: 50px 1fr 34px; }
 .ds-measure line { stroke: #e0662a; stroke-width: 1.6; stroke-dasharray: 6 3; }
-.ds-measure circle { fill: #fff; stroke: #e0662a; stroke-width: 1.5; }
+.ds-measure circle { fill: #fff; stroke: #e0662a; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .ds-measure rect { fill: #e0662a; stroke: none; }
 .ds-measure text { fill: #fff; text-anchor: middle; font-family: -apple-system, sans-serif; font-weight: 600; }
 .ds-pivot circle { fill: #fff; stroke: #b04aa5; stroke-width: 1.5; }
@@ -676,6 +676,12 @@
 .ds-lay-num { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
 .ds-lay-num input { width: 100%; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 2px 5px; color: var(--text); }
 .ds-sheet .ds-calib line { stroke: #d6336c; }
-.ds-sheet .ds-calib circle { fill: #d6336c; }
+.ds-sheet .ds-calib circle { fill: #d6336c; stroke: none; }
 .ds-calib-input { border-color: #d6336c !important; }
 .ds-lay-tools { margin: 4px 0 2px 33px; }
+.ds-straight-pop { position: absolute; transform: translateX(-50%); z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 360px; padding: 8px 10px; background: var(--bg2, #1d1222); border: 1px solid #d6336c; border-radius: 8px; color: var(--text); font-size: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.25); }
+.ds-straight-pop > span { width: 100%; color: var(--muted); }
+.ds-straight-pop button { background: var(--card); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+.ds-straight-pop button:hover { border-color: var(--accent); }
+.ds-straight-pop label { display: flex; align-items: center; gap: 4px; }
+.ds-straight-pop input { width: 52px; background: var(--card); border: 1px solid var(--line); border-radius: 5px; color: var(--text); padding: 3px 5px; text-align: center; }
