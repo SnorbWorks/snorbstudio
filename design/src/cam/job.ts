@@ -33,7 +33,17 @@ export interface Contour { id: string; pts: P2[]; closed: boolean; op: Op; note?
  * unless one is deliberately split out. A setup layer holds what holds the
  * job down (targets); it runs first, with a pause after it.
  */
-export interface CamLayer { id: string; name: string; setup?: boolean; cut: boolean; show: boolean }
+export interface CamLayer { id: string; name: string; setup?: boolean; cut: boolean; show: boolean; color?: string }
+
+const LAYER_COLORS = ['#d9a3d8', '#7fa8f0', '#8fd18a', '#f0b35a', '#f0876a', '#f7b6c8', '#b9a3f0'];
+export const SETUP_COLOR = '#5fd0d6';
+/** A layer's colour: its own, else cyan for setup, else one from the list by its place. */
+export function layerColor(job: Job, l: CamLayer): string {
+  if (l.color) return l.color;
+  if (l.setup) return SETUP_COLOR;
+  const i = layersOf(job).filter((x) => !x.setup).findIndex((x) => x.id === l.id);
+  return LAYER_COLORS[Math.max(0, i) % LAYER_COLORS.length];
+}
 
 /** A target: a shallow mark drilled with the bit already in, where a screw goes to hold the sheet down. */
 export interface Target { id: string; x: number; y: number; depth: number; layer: string }
@@ -121,6 +131,7 @@ export function layerNamed(job: Job, name: string, setup = false): CamLayer {
   let l = ls.find((x) => x.name === name && !!x.setup === setup);
   if (!l) {
     l = { id: camId('L'), name, cut: true, show: true, ...(setup ? { setup: true } : {}) };
+    if (!setup) { const used = new Set(ls.map((x) => layerColor(job, x))); l.color = LAYER_COLORS.find((c) => !used.has(c)) ?? LAYER_COLORS[ls.length % LAYER_COLORS.length]; }
     if (setup) ls.unshift(l); else ls.push(l);
   }
   return l;

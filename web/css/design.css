@@ -744,7 +744,7 @@
 .cm-add-custom { border-color: #f0876a !important; }
 .cm-tp .cm-g-setup { stroke: #2a9aa1; }
 .cm-ord-cut.cm-g-setup { border-left-color: #5fd0d6; background: rgba(95,208,214,.10); margin-left: 18px; padding: 2px 6px; }
-.cm-layer { flex-wrap: wrap; } .cm-layer .cm-ord-body { min-width: 90px; }
+.cm-layer { flex-wrap: nowrap; gap: 4px; } .cm-layer .cm-ord-body { min-width: 0; flex: 1; } .cm-layer .cm-ord-body b, .cm-layer .cm-ord-body span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cm-layer .cm-ord-tools .cm-ord-b { padding: 2px 3px; }
 .cm-ord-fold { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 14px; cursor: pointer; padding: 0; }
 .cm-ord-fold:hover { background: var(--card); }
 .cm-ord-grp.open { border-bottom-left-radius: 2px; }
@@ -752,3 +752,15 @@
 .cm-ord-kids .cm-ord-stage { margin: 4px 0 1px; }
 .cm-ord-fold { width: 26px; height: 26px; font-size: 22px; line-height: 22px; font-weight: 600; color: var(--accent); background: var(--card); border: 1px solid var(--line); transition: transform .12s; }
 .cm-ord-fold.open { transform: rotate(90deg); }
+
+/* Layers: Illustrator's selection squares (SnorbCAD and SnorbCAM) */
+.lay-box { flex: none; width: 12px; height: 12px; border: 2px solid var(--lay, #f4e9f5); border-radius: 2px; box-sizing: border-box; cursor: pointer; margin: 0 4px 0 2px; opacity: .6; }
+.lay-box:hover { opacity: 1; }
+.lay-box.filled { background: var(--lay, #f4e9f5); opacity: 1; cursor: grab; }
+.lay-ghost { position: fixed; z-index: 1000; pointer-events: none; width: 14px; height: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+.lay-dragging, .lay-dragging * { cursor: grabbing !important; }
+.lay-dragging [data-lay]:not([data-nodrop="1"]) .lay-box:not(.filled) { opacity: 1; transform: scale(1.15); }
+.lay-drop { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--card2) !important; }
+.ds-lay.has-sel, .cm-layer.has-sel { background: rgba(217,163,216,.16); border-color: rgba(217,163,216,.45); }
+.cm-layer { border-left-color: var(--lay, #f7b6c8) !important; }
+.cm-ord-layer { border-left-color: var(--lay, #d9a3d8) !important; } .cm-ord-kids { border-left-color: var(--lay, #d9a3d8); }

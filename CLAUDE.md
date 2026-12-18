@@ -202,6 +202,14 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   along an edge, then pick ↻ clockwise / ↺ counterclockwise to the next
   level/upright, or type the angle the line should be at; turned about the
   line's middle); `sheet.startCalib`, Esc cancels.
+- **Layers work like Illustrator, in SnorbCAD and SnorbCAM alike** (owner,
+  2026-12-18; `design/src/laybox.ts`): each object / cutting layer row ends in
+  a small square in the layer's colour. A layer holding something selected is
+  highlighted and its square is filled; the others are open. Drag a filled
+  square onto another layer's row to move the selection there (the layer is
+  shown if it was hidden); click a square to select everything on that layer.
+  CAM: outlines go only to cutting layers, targets only to setup layers. CAM
+  layers have a colour (`layerColor`), also used for their Cut Order group.
 - **D shaft holes** (owner, 2026-12-17): hole kind `shaft` (holes.ts
   `SHAFTS` presets: N20, NEMA 17/23, 28BYJ-48 double D, pots) with `flats`
   1 or 2 and `flatAF` (one flat: flat to far side; two: flat to flat, the

@@ -1,11 +1,12 @@
 // SnorbCAM: the tab. A sheet of material with parts laid on it; click an
 // outline to say how it's cut; the bit's paths show on the sheet as you go;
 // Export writes the ShopBot G-code (one file per bit).
-import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, Target, SCREW_CLEAR, TARGET_DEPTH, ensureLayers, layerNamed, layerOf, layersOf, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
+import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, Target, SCREW_CLEAR, TARGET_DEPTH, ensureLayers, layerColor, layerNamed, layerOf, layersOf, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
 import { Plan, byBit, gcode, movesFor, planJob, runTime, passWords } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
 import { Issue, preflight } from './preflight.js';
 import { popup } from '../menu.js';
+import { layBox } from '../laybox.js';
 import { Entry, GROUP_NAME, STEP_NAME, cutGroups, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
 
 interface Studio { show?: (p: string) => void }
@@ -960,6 +961,7 @@ export function mount(root: HTMLElement, studio: Studio) {
         const h0 = stageHead(first); if (h0) list.appendChild(h0);
         const layG = isLayerGroup(g.id), lay = layG ? layersOf(job).find((l) => `layer:${l.id}` === g.id) : undefined;
         const row = document.createElement('div'); row.className = `cm-ord-row cm-ord-grp${layG ? ' cm-ord-layer' : ''}${lay?.setup ? ' cm-ord-setup' : ''}`; row.dataset.u = String(ui);
+        if (lay) row.style.setProperty('--lay', layerColor(job, lay));
         if (keys.every((k) => sel.has(k))) row.classList.add('sel');
         const body = document.createElement('div'); body.className = 'cm-ord-body';
         const sub = document.createElement('span');
@@ -997,7 +999,7 @@ export function mount(root: HTMLElement, studio: Studio) {
         tb('✎', lay ? 'Rename this layer' : 'Rename this group', () => { nameGroup = g.id; render(); });
         if (!lay?.setup) tb('Split', lay ? 'Let this layer\'s cuts move one by one in the order (they stay on the layer)' : 'Take the group apart; the cuts stay where they are', () => doUngroup(g.id));
         list.appendChild(row);
-        const kids = document.createElement('div'); kids.className = 'cm-ord-kids';
+        const kids = document.createElement('div'); kids.className = 'cm-ord-kids'; if (lay) kids.style.setProperty('--lay', layerColor(job, lay));
         inner.forEach((e, n) => {
           const h = n ? stageHead(e) : null;
           if (e.t === 'cut') {
@@ -1154,8 +1156,29 @@ export function mount(root: HTMLElement, studio: Studio) {
       ? (job.targets || []).filter((t) => layerOf(job, t.layer).id === l.id).length
       : job.placed.reduce((a, pl) => a + partOf(pl).contours.filter((c) => c.op.kind !== 'none' && layerOf(job, c.layer).id === l.id).length, 0);
     const list = document.createElement('div'); list.className = 'cm-layers';
+    // what is selected, and which layers hold it (Illustrator's filled squares)
+    const ks = picked().map((x) => x.c), ts = selTargets();
+    const holding = new Set([...ks.map((k) => layerOf(job, k.layer).id), ...ts.map((t) => layerOf(job, t.layer).id)]);
+    const moveTo = (to: CamLayer) => {
+      const mk = to.setup ? [] : ks.filter((k) => layerOf(job, k.layer).id !== to.id), mt = to.setup ? ts.filter((t) => layerOf(job, t.layer).id !== to.id) : [];
+      if (!mk.length && !mt.length) return;
+      change((j) => { const l = ensureLayers(j).find((x) => x.id === to.id)!; l.show = true; mk.forEach((k) => { k.layer = to.id; }); mt.forEach((t) => { t.layer = to.id; }); });
+      const n = mk.length + mt.length;
+      flash(`${n} ${mt.length ? 'target' : 'outline'}${n === 1 ? '' : 's'} moved to ${to.name}.`);
+    };
+    const selectLayer = (l: CamLayer) => {
+      if (!l.show) change((j) => { ensureLayers(j).find((x) => x.id === l.id)!.show = true; });
+      const keys = l.setup
+        ? (job.targets || []).filter((t) => layerOf(job, t.layer).id === l.id).map(TK)
+        : job.placed.flatMap((pl) => partOf(pl).contours.filter((c) => layerOf(job, c.layer).id === l.id).map((c) => K(pl.id, c.id)));
+      if (!keys.length) { flash(`${l.name} has nothing on it yet.`); return; }
+      sel = new Set(keys); selPlaced = keys[0].startsWith('setup:') ? null : keys[0].split(':')[0]; refresh(false);
+    };
     ls.forEach((l, i) => {
-      const row = document.createElement('div'); row.className = `cm-layer${l.setup ? ' setup' : ''}${l.cut ? '' : ' off'}`;
+      const row = document.createElement('div'); row.className = `cm-layer${l.setup ? ' setup' : ''}${l.cut ? '' : ' off'}${holding.has(l.id) ? ' has-sel' : ''}`;
+      row.dataset.lay = l.id;
+      if (l.setup ? !ts.length : !ks.length) row.dataset.nodrop = '1';   // outlines go on cutting layers, targets on setup layers
+      row.style.setProperty('--lay', layerColor(job, l));
       const eye = document.createElement('button'); eye.className = 'cm-ord-b cm-eye'; eye.textContent = l.show ? '👁' : '–'; eye.title = l.show ? 'Hide on the sheet' : 'Show on the sheet';
       eye.onclick = () => change((j) => { const x = ensureLayers(j)[i]; x.show = !x.show; });
       const body = document.createElement('div'); body.className = 'cm-ord-body';
@@ -1181,9 +1204,6 @@ export function mount(root: HTMLElement, studio: Studio) {
       const tb = (txt: string, title: string, fn: () => void, off = false) => { const b = document.createElement('button'); b.className = 'cm-ord-b'; b.textContent = txt; b.title = title; b.disabled = off; b.onclick = fn; tl.appendChild(b); };
       tb('▲', 'Up', () => change((j) => { const a = ensureLayers(j); [a[i - 1], a[i]] = [a[i], a[i - 1]]; }), i === 0);
       tb('▼', 'Down', () => change((j) => { const a = ensureLayers(j); [a[i + 1], a[i]] = [a[i], a[i + 1]]; }), i === ls.length - 1);
-      const ks = picked().map((x) => x.c), ts = selTargets();
-      if (!l.setup && ks.some((k) => layerOf(job, k.layer).id !== l.id)) tb('Move here', `Put the ${ks.length} selected outline${ks.length === 1 ? '' : 's'} on this layer`, () => change((j) => { ensureLayers(j); ks.forEach((k) => { k.layer = l.id; }); }));
-      if (l.setup && ts.some((t) => layerOf(job, t.layer).id !== l.id)) tb('Move here', 'Put the selected targets on this layer', () => change(() => { ts.forEach((t) => { t.layer = l.id; }); }));
       const sameKind = ls.filter((x) => !!x.setup === !!l.setup);
       tb('✕', l.setup ? 'Remove this setup layer and its targets' : 'Remove this layer (its outlines go to the first layer)', () => {
         if (l.setup && n && !window.confirm(`Remove "${l.name}" and its ${n} target${n === 1 ? '' : 's'}?`)) return;
@@ -1195,7 +1215,7 @@ export function mount(root: HTMLElement, studio: Studio) {
           j.layers = rest;
         });
       }, !l.setup && sameKind.length < 2);
-      row.append(eye, body, cut, tl);
+      row.append(eye, body, cut, tl, layBox({ id: l.id, color: layerColor(job, l), filled: holding.has(l.id), list, drop: (to) => { const x = layersOf(job).find((y) => y.id === to); if (x) moveTo(x); }, click: () => selectLayer(l) }));
       list.appendChild(row);
     });
     panel.appendChild(list);

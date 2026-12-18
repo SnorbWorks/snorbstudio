@@ -7,6 +7,7 @@ import { newId, isShape } from './model.js';
 import { VIEWS, VIEW_ORDER } from './views.js';
 import { type Layer, type SketchImage, layersOf, ensureLayers, drawLayer, layerOf, nextName, nextColor } from './layers.js';
 import { readPicture, pictureUrl } from './imgstore.js';
+import { layBox } from './laybox.js';
 
 export interface LayerHooks {
   flash(t: string): void;
@@ -64,9 +65,14 @@ export class LayerPanel {
     const list = this.h('div', 'ds-lay-list');
     const counts = new Map<string, number>();
     for (const f of p.features) if (isShape(f)) { const id = layerOf(p, f).id; counts.set(id, (counts.get(id) || 0) + 1); }
+    // the layers holding something selected (Illustrator's filled squares)
+    const selShapes = st.sels.map((id) => st.feature(id)).filter((f): f is NonNullable<typeof f> => !!f && isShape(f));
+    const holding = new Set(selShapes.map((f) => layerOf(p, f).id));
     [...ls].reverse().forEach((l) => {
       const i = ls.indexOf(l);
-      const row = this.h('div', `ds-lay${this.open === l.id ? ' open' : ''}${!l.show ? ' off' : ''}`);
+      const row = this.h('div', `ds-lay${this.open === l.id ? ' open' : ''}${!l.show ? ' off' : ''}${holding.has(l.id) ? ' has-sel' : ''}`);
+      row.dataset.lay = l.id;
+      if (l.kind !== 'object') row.dataset.nodrop = '1';
       row.onclick = () => this.pick(l);
       const eye = this.btn(l.show ? EYE : EYE_OFF, l.show ? 'Shown: click to hide it' : 'Hidden: click to show it', () => this.toggleShow(l), 'ds-lay-ico');
       const sw = this.h('span', 'ds-lay-sw');
@@ -89,12 +95,35 @@ export class LayerPanel {
       if (l.kind === 'object') {
         const pr = this.btn(PRINTER, l.print !== false ? 'Printed: click to leave this layer out of what’s printed and exported' : 'Not printed: click to print it again', () => this.edit((x) => { x.print = x.print === false; }, l.id), `ds-lay-ico${l.print === false ? ' ds-lay-noprint' : ''}`);
         row.append(pr);
+        row.append(layBox({
+          id: l.id, color: l.color || '#f4e9f5', filled: holding.has(l.id), list,
+          drop: (to) => this.moveSelection(to),
+          click: () => this.selectLayer(l),
+        }));
       }
       list.append(row);
       if (this.open === l.id) list.append(this.details(l, i, ls, counts.get(l.id) || 0));
     });
     kids.push(list);
     this.el.replaceChildren(...kids);
+  }
+
+  /** The selected shapes go on layer `to` (shown, if it was hidden). */
+  private moveSelection(to: string) {
+    const st = this.st, ids = new Set(st.sels);
+    const l = layersOf(st.p).find((x) => x.id === to);
+    if (!l || l.kind !== 'object') return;
+    let n = 0;
+    st.change((p) => { const x = ensureLayers(p).find((y) => y.id === to)!; x.show = true; for (const f of p.features) if (ids.has(f.id) && isShape(f) && f.layer !== to) { f.layer = to; n++; } });
+    this.hooks.flash(`${n || 'No'} shape${n === 1 ? '' : 's'} moved to ${l.name}.`);
+  }
+  /** Select everything on a layer (shown, if it was hidden). */
+  private selectLayer(l: Layer) {
+    const st = this.st;
+    if (!l.show) this.edit((x) => { x.show = true; }, l.id);
+    const ids = st.p.features.filter((f) => isShape(f) && layerOf(st.p, f).id === l.id).map((f) => f.id);
+    st.select(ids);
+    if (!ids.length) this.hooks.flash(`${l.name} has no shapes yet.`);
   }
 
   /** A layer's settings, under its row. */
