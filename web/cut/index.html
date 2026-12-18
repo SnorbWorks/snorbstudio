@@ -129,6 +129,7 @@
     </div>
     <input type="file" id="pick" accept=".sbp,.nc,.gcode,.tap" hidden>
     <div class="row3"><button class="ghost" id="trace" disabled title="A dry run high above the sheet: the bit rises to 2 in above the material, then runs fast round the outline of the whole job, to check it sits on the sheet">Trace outline</button><button class="ghost" id="tracet" disabled hidden title="Visit each hold-down target fast, 2 in above the material, stopping a moment at each">Trace targets</button></div>
+    <div class="note one" id="tracewhy" hidden></div>
     <div class="row3"><button class="ghost" id="send">Send a file</button><button class="ghost" id="jobsbtn">Jobs on ShopBot</button><button class="ghost" id="libbtn" hidden>Library</button></div>
     <div class="note one" id="jobinfo">No job yet.</div>
     <div class="msg" id="msg"></div>
@@ -761,6 +762,8 @@ async function tick() {
     const fr = s.frame, planBusy = s.plan && ['starting', 'cutting', 'moving', 'waiting'].includes(s.plan.state);
     $('trace').disabled = !s.local || !idle2 || planBusy || !(fr && fr.box) || !s.zz;
     $('tracet').hidden = !(fr && fr.targets); $('tracet').disabled = !s.local || !idle2 || planBusy || !(fr && fr.targets) || !s.zz;
+    const why = !(fr && fr.box) ? '' : !s.zz ? 'Trace: zero Z first (Z on plate or Z here), so 2 in is measured from the top of the material.' : !s.local ? 'Trace works on the ShopBot laptop.' : '';
+    $('tracewhy').hidden = !why; $('tracewhy').textContent = why;
     $('trace').title = !s.zz ? 'Zero Z first, so 2 in is measured from the top of the material' : !(fr && fr.box) ? 'Send or open a G-code job first' : 'A dry run high above the sheet: the bit rises to 2 in above the material, then runs fast round the outline of the whole job, to check it sits on the sheet';
     $('ron').classList.toggle('on', !!(s.outputs & 1));
     $('lockstate').hidden = !!s.local; if (!s.local) $('lockstate').textContent = 'Away from the machine: watch, Pause and Stop only.';
