@@ -430,13 +430,22 @@ library and Settings; both can watch the one bridge at once.
   bridge's low-level hooks on the laptop catch a mouse click, Space, Enter or
   Esc, swallow it and pause SB3 (its space-bar stop) and drop queued moves.
   Status has `estop` (hooks in place) and `motion`.
+- **Router** (owner, 2026-12-18): one button right under Start / Pause /
+  Resume / Stop (handy while a job runs). Only output 1 matters: it arms and
+  turns the router on; red while on, asks before turning on; no outputs row.
+  **SB3 turns output 1 off at the end of every file**, so a plan (bridge 1.0)
+  remembers the router was on (`planRouter`, on at Start or seen on while
+  cutting; SO,1,0 by hand clears it) and switches it back on 5 s before each
+  later stage; if it still reads off, the plan stops there. After a stop the
+  page's Start at picks the item it stopped at.
+- **STOP window** (owner, 2026-12-18; bridge 1.0): SB3 holds the mouse still
+  while moving, so a red topmost STOP box (WinForms, no activate) sits under
+  the pointer while `motion`; the click hook does the stopping. The start
+  files reference System.Windows.Forms and System.Drawing for it.
 - **Side panel (owner, 2026-12-10):** everything used often stays in view with
   no scrolling: Start / Pause / Resume / Stop in one row, then Send a file,
   Jobs on ShopBot and Library as buttons (the last two open lists over the
-  page), then the move pad with Step, Speed and the Router button beside it
-  (owner, 2026-12-18: only output 1 matters, it arms and turns the router on;
-  one button, red while on, asks before turning on; the 8 outputs/inputs row
-  is gone), Go to X/Y
+  page), then the move pad with Step and Speed beside it, Go to X/Y
   (Enter sends, Go does too), Zero, Send to (homes and saved spots) and Cut
   from. Explanations live in tooltips and the confirm boxes, not in the panel.
 

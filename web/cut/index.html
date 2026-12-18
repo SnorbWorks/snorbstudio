@@ -126,6 +126,7 @@
       <button class="stop" id="stop" disabled>Stop</button>
     </div>
     <input type="file" id="pick" accept=".sbp,.nc,.gcode,.tap" hidden>
+    <button class="router" id="router" title="Output 1: arms the router and turns it on; press again to turn it off. A plan keeps it on from stage to stage.">Router: off</button>
     <div class="row3"><button class="ghost" id="trace" disabled title="A dry run high above the sheet: the bit rises to 2 in above the material, then runs fast round the outline of the whole job, to check it sits on the sheet">Trace outline</button><button class="ghost" id="tracet" disabled hidden title="Visit each hold-down target fast, 2 in above the material, stopping a moment at each">Trace targets</button></div>
     <div class="note one" id="tracewhy" hidden></div>
     <div class="row3"><button class="ghost" id="send">Send a file</button><button class="ghost" id="jobsbtn">Jobs on ShopBot</button><button class="ghost" id="libbtn" hidden>Library</button></div>
@@ -148,8 +149,6 @@
           <div class="seg" id="step"><button data-v="0.01">.01</button><button data-v="0.1">.1</button><button data-v="1">1</button><button data-v="5">5</button><button data-v="12">12</button></div>
           <div class="lab">Speed</div>
           <div class="seg" id="spd"><button data-v="M">Slow</button><button data-v="J">Fast</button></div>
-          <div class="lab">Router</div>
-          <button class="router" id="router" title="Output 1: arms the router and turns it on; press again to turn it off">Router: off</button>
         </div>
       </div>
       <div class="line"><span class="lab">Go to</span><span class="xy">X<input type="number" id="gx" step="any" title="Type X, then Y, and press Enter"></span><span class="xy">Y<input type="number" id="gy" step="any" title="Press Enter to send the head here"></span><button id="goto">Go</button></div>
@@ -600,7 +599,9 @@ function renderPlan(s) {
   const p = s.plan, host = $('plancard');
   const key = JSON.stringify([p, s.local, s.zz, s.task, s.queued, planFrom]); if (renderPlan.key === key) return; renderPlan.key = key;
   host.innerHTML = ''; $('start').title = p ? 'Start the plan' : 'Start the job';
-  if (!p) return;
+  if (!p) { renderPlan.was = ''; return; }
+  if (p.state === 'stopped' && renderPlan.was !== 'stopped' && p.items[p.at]) planFrom = p.at;   // stopped: pick up where it stopped
+  renderPlan.was = p.state;
   const box = document.createElement('div'); box.className = 'plan';
   const live = ['starting', 'cutting', 'moving', 'waiting'].includes(p.state);
   const head = document.createElement('b'); head.textContent = 'Plan: ' + p.name + ' (' + ({ ready: 'ready to start', starting: 'running', cutting: 'cutting', moving: 'moving the head', waiting: 'waiting for you', done: 'finished', stopped: 'stopped' }[p.state] || p.state) + ')'; box.appendChild(head);
@@ -628,7 +629,8 @@ function renderPlan(s) {
     row.appendChild(btn('Continue', 'go', async () => {
       if (!await needPin()) return;
       if (it.rezero && !p.zeroed && !await ask('Z has not been zeroed again since this step began. Carry on anyway?', { ok: 'Carry on' })) return;
-      if (!await ask('Carry on with the plan? The machine will start the next stage. Check the table is clear.', { ok: 'Continue' })) return;
+      const nextStage = p.items.slice(p.at + 1).some(x => x.t === 'stage');
+      if (!await ask('Carry on with the plan? ' + (p.router && nextStage ? 'The router turns back on, then the next stage starts.' : 'The machine will start the next stage.') + ' Check the table is clear.', { ok: 'Continue' })) return;
       finished = false; post(API + '/plan?do=continue', '', true);
     }, !s.local || busy));
     sb.appendChild(row); box.appendChild(sb);
