@@ -342,11 +342,13 @@ a set of `placed id:outline id` keys and can span parts.
 **Layers, targets, preflight** (owner, 2026-12-18; `job.layers`, `job.targets`,
 the Layers tab, `preflight.ts`, `design/test/camlayers.test.mjs`): a CAM layer
 has a name, **Cut** (off = left out of the job, drawn grey) and show. Outlines
-have `layer` (none = the first cutting layer). With two or more layers in use,
-each layer is one block (group id `layer:<id>`) in the Cut Order, opened by
-default; a cut split out on purpose goes in `job.loose` (owner: keep together
+have `layer` (none = the first cutting layer). **Every layer is a group**
+(owner, 2026-12-18; group id `layer:<id>`, even with one layer) in the Cut
+Order, opened by default, collapsed with the chevron at its left; steps placed
+between two of a group's cuts stay inside it (`sequence()` carries them) and
+show nested as step cards; a cut split out on purpose goes in `job.loose` (owner: keep together
 unless deliberately split). SnorbCAD object layers arrive by name
-(`forCam`, `cadLayer` on import). **Setup layers** hold **targets** (the ⊕ tool
+(`forCam`, `cadLayer` on import; a part with one layer brings its name too, the body outline on the first object layer). **Setup layers** hold **targets** (the ⊕ tool
 on the sheet's left toolbar, T): a centre plunge with the default bit, depth
 0.0125–0.125", just to mark where a hold-down screw goes. Setup runs first and
 gets an automatic **"Screw the sheet down"** pause after it. Each target keeps

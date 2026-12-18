@@ -745,3 +745,10 @@
 .cm-tp .cm-g-setup { stroke: #2a9aa1; }
 .cm-ord-cut.cm-g-setup { border-left-color: #5fd0d6; background: rgba(95,208,214,.10); margin-left: 18px; padding: 2px 6px; }
 .cm-layer { flex-wrap: wrap; } .cm-layer .cm-ord-body { min-width: 90px; }
+.cm-ord-fold { flex: none; width: 22px; height: 22px; border: 0; border-radius: 6px; background: none; color: var(--text); font-size: 14px; cursor: pointer; padding: 0; }
+.cm-ord-fold:hover { background: var(--card); }
+.cm-ord-grp.open { border-bottom-left-radius: 2px; }
+.cm-ord-kids { margin: -2px 0 6px 14px; padding: 4px 0 2px 8px; border-left: 2px solid #d9a3d8; }
+.cm-ord-kids .cm-ord-stage { margin: 4px 0 1px; }
+.cm-ord-fold { width: 26px; height: 26px; font-size: 22px; line-height: 22px; font-weight: 600; color: var(--accent); background: var(--card); border: 1px solid var(--line); transition: transform .12s; }
+.cm-ord-fold.open { transform: rotate(90deg); }

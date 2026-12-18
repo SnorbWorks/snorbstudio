@@ -847,7 +847,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     const s = newStep(kind); editStep = s.id;
     // after the last selected cut; a group counts whole, so the step never lands inside it
     let at = -1;
-    for (const u of unitsOf(entries)) for (let k = u.start; k < u.start + u.len; k++) { const e = entries[k]; if (e.t === 'cut' && sel.has(e.cut.key)) at = u.start + u.len; }
+    entries.forEach((e, k) => { if (e.t === 'cut' && sel.has(e.cut.key)) at = k + 1; });
     sideTab = 'order';
     reorder((l) => { if (at < 0) l.push({ t: 'step', step: s }); else l.splice(at, 0, { t: 'step', step: s }); });
   }
@@ -985,9 +985,13 @@ export function mount(root: HTMLElement, studio: Studio) {
         row.ondblclick = () => { selectKeys(keys); sideTab = 'props'; hot.clear(); draw(); render(); };
         row.oncontextmenu = (ev) => { ev.preventDefault(); if (!keys.every((k) => sel.has(k))) selectKeys(keys); showMenu(ev.clientX, ev.clientY, null); };
         body.title = 'Click to select the group, double-click to open it in Properties, right-click for more';
-        row.append(gripFor(row, ui), body);
+        const fold = document.createElement('button'); fold.className = 'cm-ord-fold'; fold.textContent = '›'; fold.classList.toggle('open', open);
+        fold.title = open ? 'Collapse: hide the cuts in this group' : 'Expand: show the cuts in this group';
+        fold.onclick = (ev) => { ev.stopPropagation(); if (openGroups.has(g.id)) openGroups.delete(g.id); else openGroups.add(g.id); render(); };
+        if (!open) sub.textContent += ' · collapsed';
+        row.classList.toggle('open', open);
+        row.append(fold, gripFor(row, ui), body);
         const tb = tools(row);
-        tb(open ? '▾' : '▸', open ? 'Hide the cuts in this group' : 'Show the cuts in this group', () => { if (openGroups.has(g.id)) openGroups.delete(g.id); else openGroups.add(g.id); render(); });
         tb('▲', 'Earlier', () => nudge(ui, -1), !canNudge(ui, -1));
         tb('▼', 'Later', () => nudge(ui, 1), !canNudge(ui, 1));
         tb('✎', lay ? 'Rename this layer' : 'Rename this group', () => { nameGroup = g.id; render(); });
@@ -1009,7 +1013,25 @@ export function mount(root: HTMLElement, studio: Studio) {
             tr('▼', 'Later in this block', () => swap(at + 1), at >= mine.length - 1);
             tr('✕', layG ? 'Split this cut out of the layer\'s block, to place it on its own' : 'Take this cut out of the group', () => removeFromGroup([e.cut.key]));
             kids.appendChild(r);
-          } else { const sn = document.createElement('div'); sn.className = 'cm-ord-stage'; sn.textContent = `${e.step.name} (${describeStep(e.step)})`; kids.appendChild(sn); }
+          } else {
+            const st = e.step, idx = u.start + n;
+            const r = document.createElement('div'); r.className = `cm-ord-row cm-ord-step cm-ord-sub cm-st-${st.kind}`;
+            const body = document.createElement('div'); body.className = 'cm-ord-body';
+            const t = document.createElement('b'), sb = document.createElement('span');
+            t.textContent = st.name || STEP_NAME[st.kind];
+            sb.textContent = `${STEP_NAME[st.kind]}${st.auto ? ' (automatic: the bit changes here)' : ''}: ${describeStep(st)}`;
+            body.append(t, sb);
+            if (st.note) { const nn = document.createElement('span'); nn.className = 'cm-ord-note'; nn.textContent = st.note; body.appendChild(nn); }
+            r.appendChild(body);
+            const tr = tools(r);
+            const shift = (d: number) => { const l = [...entries]; const to = idx + d; if (to <= u.start || to >= u.start + u.len - 1 + 1) return; [l[idx], l[to]] = [l[to], l[idx]]; change(() => { job.seq = toSeq(l); }); };
+            tr('▲', 'Earlier in this group', () => shift(-1), st.auto || n <= 1);
+            tr('▼', 'Later in this group', () => shift(1), st.auto || n >= inner.length - 2);
+            tr(editStep === st.id ? 'Done' : 'Edit', 'What this step does', () => { editStep = editStep === st.id ? '' : st.id; render(); });
+            tr('✕', st.auto ? 'The bit changes here, so a tool change is needed' : 'Remove this step', () => reorder((l) => { l.splice(idx, 1); }), !!st.auto);
+            kids.appendChild(r);
+            if (editStep === st.id) kids.appendChild(stepEditor(st));
+          }
         });
         if (open) list.appendChild(kids);
         return;
@@ -1357,8 +1379,12 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (T !== null && Math.abs(T - job.sheet.t) > 0.3) notes.unshift(`The part is ${fmt(T)} ${units} thick, the sheet ${fmt(job.sheet.t)} ${units}: pockets keep their depths, through cuts go through the sheet`);
     // SnorbCAD's layers come in as CAM layers of the same names
     const cadNames = [...new Set(part.contours.map((c) => c.cadLayer).filter(Boolean))];
-    place(part, (j) => { for (const c of part.contours) { if (c.cadLayer) c.layer = layerNamed(j, c.cadLayer).id; delete c.cadLayer; } });
-    if (cadNames.length > 1) notes.push(`Layers: ${cadNames.join(', ')}`);
+    place(part, (j) => {
+      // a new job's empty first layer takes the first SnorbCAD layer's name rather than sit there empty
+      const used = j.placed.length || j.targets?.length;
+      if (cadNames.length && !used) { const l = ensureLayers(j).find((x) => !x.setup); if (l && !j.layers!.some((x) => x.name === cadNames[0])) l.name = cadNames[0] as string; }
+      for (const c of part.contours) { if (c.cadLayer) c.layer = layerNamed(j, c.cadLayer).id; delete c.cadLayer; } });
+    if (cadNames.length) notes.push(`Layers: ${cadNames.join(', ')}`);
     flash(notes.length ? notes.join(' · ') : `Added ${name}: the body cuts out, holes and cuts from the top keep their depths.`);
   }
   const addCadPart = () => picker('Add a SnorbCAD part', '/studio-api/designs', 'designs', async (name) => {

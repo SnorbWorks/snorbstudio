@@ -121,3 +121,18 @@ test('the order inside a layer block is kept once rearranged', () => {
   assert.ok(o.indexOf('a:e2') < o.indexOf('a:e1'), o.join(' '));
   assert.equal(o.indexOf('a:e1') - o.indexOf('a:e2'), 1, 'still one block');
 });
+
+test('one layer is still a group in the Cut Order, and a SnorbCAD part with one layer brings its name', () => {
+  const j = newJob();
+  j.parts = [{ id: 'p', name: 'plain', source: 'svg', contours: [k('out', square(0, 0, 100), newOp('outside', 20)), k('w', square(30, 30, 20), newOp('inside', 20))] }];
+  j.placed = [{ id: 'a', part: 'p', x: 10, y: 10, rot: 0 }];
+  const es = sequence(j, planJob(j));
+  assert.ok(es.filter((e) => e.t === 'cut').every((e) => e.gid === 'layer:L1'));
+  const p = {
+    name: 't', stock: { off: false, min: [0, 0, 0], max: [100, 60, 10] },
+    layers: [{ id: 'L1', name: 'Top work', kind: 'object', show: true, print: true, opacity: 1 }],
+    features: [{ id: 'r1', type: 'rect', view: 'top', op: 'cut', d0: 0, d1: 3, through: false, cu: 20, cv: 20, w: 10, h: 10 }], dims: [],
+  };
+  const out = importCad(forCam(p), 't');
+  assert.ok(out.part.contours.length >= 2 && out.part.contours.every((c) => c.cadLayer === 'Top work'), JSON.stringify(out.part.contours.map((c) => c.cadLayer)));
+});

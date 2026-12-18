@@ -67,14 +67,11 @@ function layerRanks(job: Job, cuts: Cut[]): (c: Cut) => number {
 }
 
 /**
- * The groups in the Cut Order: the owner's own, then one per layer (when more
- * than one layer has cuts) holding that layer's other cuts, except any split
+ * The groups in the Cut Order: the owner's own, then one per layer holding that layer's other cuts, except any split
  * out of it on purpose. A layer's group id is "layer:" + its id.
  */
 export function cutGroups(job: Job, cuts: Cut[]): CutGroup[] {
   const own = job.groups || [];
-  const used = new Set(cuts.map((c) => layerOf(job, c.layer).id));
-  if (used.size < 2) return own;
   const taken = new Set(own.flatMap((g) => g.cuts)), loose = new Set(job.loose || []);
   const out = [...own];
   for (const l of layersOf(job)) {
@@ -118,15 +115,24 @@ export function sequence(job: Job, plan: Plan): Entry[] {
   // a group stays together: its cuts gather where the first of them stands
   const gidOf = new Map<string, string>();
   for (const g of cutGroups(job, plan.cuts)) for (const k of g.cuts) if (!gidOf.has(k)) gidOf.set(k, g.id);
+  // (a step that sits between two of a group's cuts is inside the group and goes with it)
   if (gidOf.size) {
-    const seen = new Set<string>(), pulled: typeof raw = [];
-    for (const r of raw) {
-      const gid = 'cut' in r ? gidOf.get(r.cut.key) : undefined;
-      if (!gid) { pulled.push(r); continue; }
-      if (seen.has(gid)) continue;
+    const seen = new Set<string>(), inside = new Set<number>(), pulled: typeof raw = [];
+    const gidAt = (i: number) => { const r = raw[i]; return r && 'cut' in r ? gidOf.get(r.cut.key) : undefined; };
+    raw.forEach((r, i) => {
+      if (!('cut' in r)) return;
+      const g = gidAt(i); if (!g) return;
+      let j = i + 1; while (j < raw.length && 'step' in raw[j]) j++;
+      if (j < raw.length && gidAt(j) === g) for (let k = i + 1; k < j; k++) inside.add(k);
+    });
+    raw.forEach((r, i) => {
+      if (inside.has(i)) return;
+      const gid = gidAt(i);
+      if (!gid) { pulled.push(r); return; }
+      if (seen.has(gid)) return;
       seen.add(gid);
-      for (const q of raw) if ('cut' in q && gidOf.get(q.cut.key) === gid) pulled.push(q);
-    }
+      raw.forEach((q, k) => { if (gidAt(k) === gid) { pulled.push(q); for (let m = k + 1; inside.has(m); m++) pulled.push(raw[m]); } });
+    });
     raw = pulled;
   }
 

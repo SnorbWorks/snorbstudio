@@ -468,7 +468,9 @@ export function importCad(p: Project, name = p.name): { part: Part; notes: strin
   if (!p.stock.off) {
     push(bodyOutline(p), 'outside', 0, T, 'body outline');
   }
-  const named = (p.layers?.length ?? 0) > 0 && cadLayersOf(p).filter((l) => l.kind === 'object').length > 1;
+  // with layers, every outline carries its SnorbCAD layer's name (the body: the first object layer)
+  const named = (p.layers?.length ?? 0) > 0;
+  if (named) { const first = cadLayersOf(p).find((l) => l.kind === 'object'); if (first) for (const c of contours) c.cadLayer = first.name; }
   for (const f of p.features) {
     if (!isShape(f)) continue;
     const before = contours.length;
