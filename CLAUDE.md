@@ -407,6 +407,12 @@ library and Settings; both can watch the one bridge at once.
   the page): Start, Resume after a pause, moves, zeroing, router on/off.
   Never add a way around that through the Pi or the office copy (both say the
   request was passed on; the office copy sends `X-Forwarded-For`).
+- **Bed limit** (owner, 2026-12-18, after a mistyped Go to hit the end stop;
+  bridge 0.8): the bridge refuses any move, saved spot, step move, trace or
+  job start that would take the head outside X 0..bed length, Y 0..bed width
+  from Machine Home (from the current zero until X/Y are homed this session).
+  The bed size in SnorbCut's Settings is that limit: kept by the bridge
+  (`bed|` in `snorbcut_places.txt`, default 96 x 48), changed only on the laptop.
 - **Trace outline / Trace targets** (owner, 2026-12-18; bridge 0.7, under
   Start): a dry run like SnorbBurn's. After a confirm, the bit rises to 2 in
   above the material (never moved down; refused until Z has been zeroed),

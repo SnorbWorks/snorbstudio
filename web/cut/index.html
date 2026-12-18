@@ -174,7 +174,8 @@
     <details>
       <summary>Settings</summary>
       <div>
-        <div class="row"><label>Bed length (X)<input type="number" id="sw" step="any"></label><label>Bed width (Y)<input type="number" id="sh" step="any"></label></div>
+        <div class="row"><label>Bed length (X)<input type="number" id="sw" step="any" title="Also the limit: nothing is sent past X 0 to this, from Machine Home. Set on the ShopBot laptop."></label><label>Bed width (Y)<input type="number" id="sh" step="any" title="Also the limit: nothing is sent past Y 0 to this, from Machine Home. Set on the ShopBot laptop."></label></div>
+        <div class="note">The bed size is also the travel limit: moves, saved spots, traces and jobs that would go outside it are refused. It is kept on the ShopBot laptop and changed there.</div>
         <div class="row"><label>Bit diameter<input type="number" id="sb" step="any"></label><label>Rapid speed, per second<input type="number" id="sr" step="any"></label></div>
         <div class="row"><label>Travel height (Z lifts to this before going Home or to a saved spot)<input type="number" id="ss" step="any"></label></div>
         <label class="row" style="flex-direction:row"><input type="checkbox" id="chime" style="flex:0"> <span>Sound when a job finishes</span></label>
@@ -764,6 +765,8 @@ async function tick() {
     $('ron').classList.toggle('on', !!(s.outputs & 1));
     $('lockstate').hidden = !!s.local; if (!s.local) $('lockstate').textContent = 'Away from the machine: watch, Pause and Stop only.';
     ctlLock();
+    // the bed (and travel limit) as the bridge keeps it
+    if (s.bed && (s.bed[0] !== S.bedW || s.bed[1] !== S.bedH)) { S.bedW = s.bed[0]; S.bedH = s.bed[1]; store.set('bedW', S.bedW); store.set('bedH', S.bedH); if (document.activeElement !== $('sw')) $('sw').value = S.bedW; if (document.activeElement !== $('sh')) $('sh').value = S.bedH; draw(); }
     renderPrompts(s.dialogs || []); renderZero(s); renderHomes(s); renderPlan(s); renderIO(s);
     if (job && job.total > 0 && (active || finished || prog.i > 0)) {
       const dn = finished ? job.total : doneTime(), frac = dn / job.total;
@@ -790,7 +793,12 @@ function ctlLock() {
 // settings
 for (const [id, k] of [['sw', 'bedW'], ['sh', 'bedH'], ['sb', 'bit'], ['sr', 'rapid'], ['ss', 'safe']]) {
   $(id).value = S[k];
-  $(id).onchange = () => { const v = +$(id).value; if (v > 0) { S[k] = v; store.set(k, v); if (k === 'rapid') jobSeen = null; v2.auto = v2.auto || 'bed'; draw(); } };
+  $(id).onchange = () => { const v = +$(id).value;
+    if ((k === 'bedW' || k === 'bedH') && st && st.bed) {   // the limit lives in the bridge: only the laptop changes it
+      if (!st.local || !(v >= 6)) { $(id).value = S[k]; say(st.local ? 'That bed size does not look right.' : AWAY); return; }
+      post(API + '/home?do=bed&w=' + (k === 'bedW' ? v : S.bedW) + '&h=' + (k === 'bedH' ? v : S.bedH), '', true);
+    }
+    if (v > 0) { S[k] = v; store.set(k, v); if (k === 'rapid') jobSeen = null; v2.auto = v2.auto || 'bed'; draw(); } };
 }
 $('chime').checked = S.chime; $('chime').onchange = () => { S.chime = $('chime').checked; store.set('chime', S.chime ? '1' : '0'); };
 
