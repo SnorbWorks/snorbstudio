@@ -18,11 +18,22 @@ export function bulgeThrough(a: P2, b: P2, m: P2): number {
 }
 
 /** Shapes that can become an outline (gears, text and holes keep their own boxes). */
-export const canOutline = (f: Feature) => ['rect', 'polygon', 'slot', 'circle', 'poly'].includes(f.type) && !f.teardrop;
+export const canOutline = (f: Feature) => ['rect', 'polygon', 'slot', 'circle', 'poly', 'path'].includes(f.type) && !f.teardrop;
+
+/** An open line (type 'path'): its first and last points end it, and it has one side fewer than points. */
+const isOpen = (f: Feature) => f.type === 'path';
+/** How many sides: side k runs point k to k+1 (round to point 0 on a closed outline). */
+const sideCount = (f: Feature) => Math.max(0, (f.pts?.length || 0) - (isOpen(f) ? 1 : 0));
+/** The side before point i, or -1 (the first point of an open line). */
+const sideBefore = (f: Feature, i: number) => { const n = f.pts!.length; return isOpen(f) ? i - 1 : (i + n - 1) % n; };
+/** The side after point i, or -1 (the last point of an open line). */
+const sideAfter = (f: Feature, i: number) => (isOpen(f) && i >= f.pts!.length - 1 ? -1 : i);
+/** The fewest points it can have. */
+export const minPoints = (f: Feature) => (isOpen(f) ? 2 : 3);
 
 /** Turn a rectangle, polygon, slot or circle into an outline with the same shape, in place. False if it can't. */
 export function toOutline(f: Feature): boolean {
-  if (f.type === 'poly') return true;
+  if (f.type === 'poly' || f.type === 'path') return true;
   if (!canOutline(f)) return false;
   const fit = takesFit(f);
   let pts: P2[] = [], bulges: number[] = [], curves: (Ctrl | null)[] = [];
@@ -62,20 +73,22 @@ export function toOutline(f: Feature): boolean {
 
 /** Each point of an outline, absolute, with its handles (in: the end of the side before; out: the start of the side after). */
 export function anchors(f: Feature): { p: P2; inH: P2 | null; outH: P2 | null; smooth: boolean }[] {
-  const pts = f.pts || [], n = pts.length;
+  const pts = f.pts || [];
   const abs = (q: P2): P2 => [f.cu + q[0], f.cv + q[1]];
   return pts.map((q, i) => {
-    const before = f.curves?.[(i + n - 1) % n], after = f.curves?.[i];
+    const sb = sideBefore(f, i), sa = sideAfter(f, i);
+    const before = sb >= 0 ? f.curves?.[sb] : null, after = sa >= 0 ? f.curves?.[sa] : null;
     return { p: abs(q), inH: before ? abs(before[1]) : null, outH: after ? abs(after[0]) : null, smooth: !!f.smooth?.[i] };
   });
 }
 
 /** Move point i (and its handles with it) to an absolute place. */
 export function movePoint(f: Feature, i: number, to: P2) {
-  const pts = f.pts!, n = pts.length;
+  const pts = f.pts!;
   const d: P2 = [to[0] - f.cu - pts[i][0], to[1] - f.cv - pts[i][1]];
   pts[i] = p4([pts[i][0] + d[0], pts[i][1] + d[1]]);
-  const c0 = f.curves?.[(i + n - 1) % n], c1 = f.curves?.[i];
+  const sb = sideBefore(f, i), sa = sideAfter(f, i);
+  const c0 = sb >= 0 ? f.curves?.[sb] : null, c1 = sa >= 0 ? f.curves?.[sa] : null;
   if (c0) c0[1] = p4([c0[1][0] + d[0], c0[1][1] + d[1]]);
   if (c1) c1[0] = p4([c1[0][0] + d[0], c1[0][1] + d[1]]);
 }
@@ -86,17 +99,18 @@ export function movePoint(f: Feature, i: number, to: P2) {
  * (Option breaks it: the point becomes a corner).
  */
 export function moveHandle(f: Feature, i: number, which: 'in' | 'out', to: P2, breakIt = false) {
-  const n = f.pts!.length, P: P2 = f.pts![i];
+  const P: P2 = f.pts![i];
   const rel: P2 = [to[0] - f.cu, to[1] - f.cv];
+  const side = which === 'out' ? sideAfter(f, i) : sideBefore(f, i);
+  if (side < 0) return;                      // an open line's end has no side that way
   ensureCurves(f);
-  const side = which === 'out' ? i : (i + n - 1) % n;
   const c = f.curves![side] ?? (f.curves![side] = straightCtrl(f, side));
   c[which === 'out' ? 0 : 1] = p4(rel);
   if (f.bulges) f.bulges[side] = 0;
   if (breakIt) { setSmoothFlag(f, i, false); return; }
   if (!f.smooth?.[i]) return;
-  const otherSide = which === 'out' ? (i + n - 1) % n : i;
-  const o = f.curves![otherSide];
+  const otherSide = which === 'out' ? sideBefore(f, i) : sideAfter(f, i);
+  const o = otherSide >= 0 ? f.curves![otherSide] : null;
   if (!o) return;
   const end = which === 'out' ? 1 : 0;
   const len = Math.hypot(o[end][0] - P[0], o[end][1] - P[1]);
@@ -108,6 +122,7 @@ export function moveHandle(f: Feature, i: number, which: 'in' | 'out', to: P2, b
 /** Corner ↔ smooth (Option-click a point). */
 export function toggleSmooth(f: Feature, i: number) {
   const pts = f.pts!, n = pts.length;
+  if (sideBefore(f, i) < 0 || sideAfter(f, i) < 0) return;   // an open line's ends have one side: nothing to smooth
   const prev = (i + n - 1) % n;
   if (f.smooth?.[i]) {
     // a corner: pull its handles back into the point; sides with no handle left go straight
@@ -168,10 +183,19 @@ export function splitSide(f: Feature, k: number, t: number): number {
   return k + 1;
 }
 
-/** Remove point i (an outline keeps at least 3). The two sides it joined become one. */
+/** Remove point i (an outline keeps at least 3, an open line 2). The two sides it joined become one. */
 export function deletePoint(f: Feature, i: number): boolean {
   const pts = f.pts!, n = pts.length;
-  if (n <= 3) return false;
+  if (n <= minPoints(f)) return false;
+  if (isOpen(f) && (i === 0 || i === n - 1)) {
+    // an open line's end: it and the side to it go; the next point is the end now
+    const side = i === 0 ? 0 : n - 2;
+    pts.splice(i, 1);
+    if (f.curves) f.curves.splice(side, 1);
+    if (f.smooth) { f.smooth.splice(i, 1); const e = i === 0 ? 0 : pts.length - 1; f.smooth[e] = false; }
+    tidy(f);
+    return true;
+  }
   const prev = (i + n - 1) % n;
   const a = f.curves?.[prev], b = f.curves?.[i];
   const joined: Ctrl | null = a || b ? [a ? a[0] : [...pts[prev]] as P2, b ? b[1] : [...pts[(i + 1) % n]] as P2] : null;
@@ -191,7 +215,7 @@ export function deletePoint(f: Feature, i: number): boolean {
 export function sideAt(f: Feature, p: P2, tol: number): { k: number; t: number } | null {
   const pts = (f.pts || []).map((q) => [f.cu + q[0], f.cv + q[1]] as P2), n = pts.length;
   let best: { k: number; t: number } | null = null, bd = tol;
-  for (let k = 0; k < n; k++) {
+  for (let k = 0; k < sideCount(f); k++) {
     const A = pts[k], B = pts[(k + 1) % n];
     const c = f.curves?.[k], b = f.bulges?.[k] || 0;
     const at = (s: number): P2 => c ? bezierAt(A, [f.cu + c[0][0], f.cv + c[0][1]], [f.cu + c[1][0], f.cv + c[1][1]], B, s)
@@ -220,7 +244,7 @@ export function recentre(f: Feature) {
 
 // ------------------------------------------------------------ helpers
 
-function ensureCurves(f: Feature, n = f.pts!.length) {
+function ensureCurves(f: Feature, n = sideCount(f)) {
   if (!f.curves) f.curves = Array(n).fill(null);
   while (f.curves.length < n) f.curves.push(null);
 }

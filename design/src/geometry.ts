@@ -7,7 +7,7 @@ import {
 } from 'replicad';
 import type { Drawing } from 'replicad';
 import type { Feature, Op, P2, Project, Vec3, ViewName } from './model.js';
-import { shellCavity, canRevolve, revolveCrosses, canTeardrop, teardropPoints, upIn, bulgeMid, cornerRadii, depthRange, farDepth, fitOf, nearDepth, fromRef, gearProfile, hasArcs, instances, into, isShape, polyPath, profile, roundCorner, slotPath, verts } from './model.js';
+import { shellCavity, canRevolve, revolveCrosses, canTeardrop, teardropPoints, upIn, bulgeMid, cornerRadii, depthRange, farDepth, fitOf, nearDepth, fromRef, gearProfile, hasArcs, instances, into, isShape, polyPath, strokeRegions, roundCorner, slotPath, verts } from './model.js';
 import { hexPoints, shaftPoints } from './holes.js';
 import { joinLines } from './dxf.js';
 import type { Section } from './section.js';
@@ -121,7 +121,12 @@ function drawing(f: Feature, grow = 0): Drawing | null {
     try { return d.offset(grow / 2); } catch { return d; }
   }
   if (hasArcs(f)) return arcOutline(f);
-  if (f.type === 'path') { const o = profile(f); return o.length >= 3 ? polyline(o) : null; }
+  if (f.type === 'path') {
+    // as printed: caps, arrows, dashes or dots (each piece its own outline)
+    const rs = strokeRegions(f);
+    if (!rs.length) return null;
+    return rs.slice(1).reduce((d: Drawing, r) => d.fuse(polyline(r)), polyline(rs[0]));
+  }
   if (f.type === 'gear' && f.gear) {
     const g = f.gear, rot = f.rot || 0;
     if (g.kind === 'rack') return polyline(gearProfile(f).outer);

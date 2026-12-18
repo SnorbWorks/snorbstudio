@@ -3,7 +3,7 @@
 import { copiesOf, differs, members } from './components.js';
 import type { Dim, Feature, MeasureGuide, Vec3 } from './model.js';
 import { presetOf } from './newpartdialog.js';
-import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, centreLine, DEFAULT_STROKE, type RevolveSide } from './model.js';
+import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, centreLine, DEFAULT_STROKE, type Cap, type RevolveSide } from './model.js';
 import { holeLabel, KIND_LABEL, SCREWS, SHAFTS, DRILLS } from './holes.js';
 import { rememberFit, calibratedFit, align, distribute, selectionUnits, type AlignHow } from './state.js';
 import { pitchRadius, outerRadius } from './gears.js';
@@ -593,7 +593,29 @@ export class Panel {
         out.push(this.num('Line width', f.stroke ?? DEFAULT_STROKE, (v) => { f.stroke = v; st.rememberStroke(v); }, { min: 0.05,
           title: 'How wide the line is made: printed this wide in SnorbPrint. In SnorbCAM the bit follows its centre line, so there the bit sets the width.' }));
         const L = centreLine(f).reduce((a, q, i, all) => (i ? a + Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1]) : 0), 0);
-        out.push(this.h(`An open line ${this.toUnits(L).toFixed(st.p.precision)} ${st.p.units} long. Printed: its width. Routed: the bit runs along its centre line (dashed).`, 'ds-note'));
+        out.push(this.h(`An open line ${this.toUnits(L).toFixed(st.p.precision)} ${st.p.units} long. Printed: its width. Routed: the bit runs along its centre line (dashed). Move its points with the Direct Selection tool (A).`, 'ds-note'));
+        const CAPS: [Cap, string][] = [['round', 'Round'], ['flat', 'Flat'], ['square', 'Square'], ['arrow', 'Arrow']];
+        const caps = (): [Cap, Cap] => f.caps ?? ['round', 'round'];
+        const setCap = (i: 0 | 1, c: Cap) => st.change(() => { const k = [...caps()] as [Cap, Cap]; k[i] = c; f.caps = k[0] === 'round' && k[1] === 'round' ? undefined : k; });
+        out.push(this.h('Ends (printing)'));
+        const pick = (opts: [string, string][], now: string, set: (v: string) => void) => {
+          const sel = document.createElement('select');
+          sel.className = 'ds-select';
+          for (const [k, t] of opts) sel.appendChild(new Option(t, k, false, k === now));
+          sel.onchange = () => set(sel.value);
+          return sel;
+        };
+        out.push(this.labelled('Start', pick(CAPS, caps()[0], (v) => setCap(0, v as Cap))));
+        out.push(this.labelled('End', pick(CAPS, caps()[1], (v) => setCap(1, v as Cap))));
+        out.push(this.h('Round: a half circle past the point · Flat: stops at the point · Square: stops half the width past it · Arrow: a head with its tip on the point.', 'ds-note'));
+        const w = f.stroke ?? DEFAULT_STROKE;
+        out.push(this.labelled('Pattern', pick([['solid', 'Solid'], ['dash', 'Dashes'], ['dot', 'Dots']], f.dash?.kind ?? 'solid', (v) => st.change(() => {
+          if (v === 'solid') delete f.dash;
+          else f.dash = { kind: v as 'dash' | 'dot', len: f.dash?.len ?? +(3 * w).toFixed(2), gap: f.dash?.gap ?? +((v === 'dot' ? 1 : 2) * w).toFixed(2) };
+        }))));
+        if (f.dash?.kind === 'dash') out.push(this.num('Dash length', f.dash.len, (v) => { f.dash!.len = v; }, { min: 0.1 }));
+        if (f.dash) out.push(this.num(f.dash.kind === 'dot' ? 'Space between dots' : 'Gap', f.dash.gap, (v) => { f.dash!.gap = v; }, { min: 0, title: f.dash.kind === 'dot' ? 'Edge to edge between dots (each dot is the line width across)' : 'Between dashes' }));
+        out.push(this.h('Ends and dashes are for printing. SnorbCAM routes the whole centre line.', 'ds-note'));
       } else if (f.type === 'poly') {
         const [u0, v0, u1, v1] = bounds2d(f);
         const scale = (k: 0 | 1, size: number) => {

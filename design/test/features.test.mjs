@@ -201,3 +201,38 @@ test('open line: centre line through its curves, outline its width with round en
   assert.ok(Math.abs(Math.min(...xs) + 1) < 0.01 && Math.abs(Math.max(...xs) - 11) < 0.01, 'round ends reach half the width past the points');
   assert.ok(_profile({ ...f, curves: undefined, stroke: 2 }).length > 8);
 });
+
+import { strokeRegions } from './build/model.mjs';
+import { movePoint, deletePoint, splitSide, moveHandle, sideAt, anchors } from './build/pathedit.mjs';
+const line10 = (o = {}) => ({ id: 'p', type: 'path', view: 'top', cu: 0, cv: 0, w: 0, h: 0, r: 0, corner: 0, d0: 0, d1: 0, op: 'add', through: false,
+  pts: [[0, 0], [10, 0]], stroke: 2, ...o });
+const xsOf = (rs) => rs.flat().map((q) => q[0]);
+test('line ends: round, flat, square, arrow', () => {
+  const span = (caps) => { const xs = xsOf(strokeRegions(line10({ caps }))); return [Math.min(...xs), Math.max(...xs)].map((x) => +x.toFixed(2)); };
+  assert.deepEqual(span(['round', 'round']), [-1, 11]);
+  assert.deepEqual(span(['flat', 'flat']), [0, 10]);
+  assert.deepEqual(span(['square', 'flat']), [-1, 10]);
+  // an arrow's tip sits on the end point, its head wider than the line
+  const rs = strokeRegions(line10({ caps: ['flat', 'arrow'] }));
+  assert.equal(+Math.max(...xsOf(rs)).toFixed(2), 10);
+  assert.ok(Math.max(...rs.flat().map((q) => q[1])) > 2.5);
+});
+test('line patterns: dashes and dots are separate pieces; plain ignores them', () => {
+  assert.equal(strokeRegions(line10({ caps: ['flat', 'flat'], dash: { kind: 'dash', len: 2, gap: 2 } })).length, 3);   // 0-2, 4-6, 8-10
+  const dots = strokeRegions(line10({ dash: { kind: 'dot', len: 0, gap: 1 } }));
+  assert.equal(dots.length, 4);                                     // every 3 mm along 10 mm
+  assert.equal(strokeRegions(line10({ dash: { kind: 'dash', len: 2, gap: 2 } }), true).length, 1);
+});
+test('open line points: move, add, delete (ends too), never fewer than 2', () => {
+  const f = line10({ pts: [[0, 0], [5, 5], [10, 0]] });
+  movePoint(f, 2, [12, 0]); assert.deepEqual(f.pts[2], [12, 0]);
+  const at = sideAt(f, [2.5, 2.5], 0.5); assert.equal(at.k, 0);
+  assert.equal(splitSide(f, at.k, at.t), 1); assert.equal(f.pts.length, 4);
+  assert.ok(sideAt(f, [11, 1], 0.5), 'the last side'); assert.equal(sideAt(f, [6, 0], 0.5), null, 'no closing side');
+  moveHandle(f, 3, 'out', [14, 2]); assert.ok(!f.curves?.some(Boolean), 'the last point has no side after it');
+  moveHandle(f, 3, 'in', [11, 3]); assert.equal(f.curves.length, 3); assert.ok(f.curves[2]);
+  assert.equal(anchors(f)[0].inH, null);
+  assert.ok(deletePoint(f, 0)); assert.equal(f.pts.length, 3); assert.equal(f.curves.length, 2);
+  assert.ok(deletePoint(f, 2)); assert.equal(f.pts.length, 2);
+  assert.ok(!deletePoint(f, 0), 'keeps 2');
+});

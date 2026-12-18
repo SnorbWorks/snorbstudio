@@ -96,6 +96,8 @@ export interface Feature {
   rot?: number;       // polygon / gear / text / slot: turned this many degrees
   pts?: P2[];         // poly: corners relative to (cu, cv); path: its points, start to end
   stroke?: number;    // path (an open line): how wide it is made (printed), mm. A router follows its centre line.
+  caps?: [Cap, Cap];  // path: how its start and end are finished (default round, round). Printing only.
+  dash?: Dash;        // path: printed as dashes or dots (default solid). Printing only.
   bulges?: number[];  // poly: side k (corner k to k+1) bowed into an arc; how far its middle sits right of the straight side, going corner k to k+1 (mm)
   curves?: (Ctrl | null)[];   // poly: side k a Bézier curve: its two handles (relative to cu, cv), going corner k to k+1 (the pen tool)
   smooth?: boolean[];         // poly: corner k is a smooth point (its two handles move as one)
@@ -479,6 +481,13 @@ export function teardropPoints(cu: number, cv: number, R: number, up: P2, segs =
   return out;
 }
 
+/** How an open line's end is finished: round (half a circle past the point), flat (stops at the point), square (stops half the width past it), arrow. */
+export type Cap = 'round' | 'flat' | 'square' | 'arrow';
+/** An open line printed broken up: dashes len long with gaps between, or dots (the line's width across) gap apart. */
+export interface Dash { kind: 'dash' | 'dot'; len: number; gap: number }
+/** An arrow head, in line widths: how long, and how wide across its base. */
+export const ARROW_LEN = 4, ARROW_WIDE = 3;
+
 /** The default width of a new open line (mm). */
 export const DEFAULT_STROKE = 1;
 
@@ -515,8 +524,97 @@ export function strokeOutline(line: P2[], width: number): P2[] {
   return signedArea(best) >= 0 ? best : best.reverse();
 }
 
+const SC = 1e4;
+type IP = { X: number; Y: number }[];
+const toIP = (pts: P2[]): IP => pts.map(([x, y]) => ({ X: Math.round(x * SC), Y: Math.round(y * SC) }));
+const fromIP = (p: IP): P2[] => p.map((q) => [q.X / SC, q.Y / SC] as P2);
+const lenOf = (pts: P2[]) => pts.reduce((a, q, i) => (i ? a + Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) : 0), 0);
+
+/** The stretch of a polyline from distance a to b along it. */
+function between(pts: P2[], a: number, b: number): P2[] {
+  const out: P2[] = [];
+  let run = 0;
+  const at = (i: number, s: number): P2 => {
+    const P = pts[i], Q = pts[i + 1], L = Math.hypot(Q[0] - P[0], Q[1] - P[1]) || 1;
+    return [P[0] + ((Q[0] - P[0]) * s) / L, P[1] + ((Q[1] - P[1]) * s) / L];
+  };
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const L = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    const s0 = Math.max(a, run), s1 = Math.min(b, run + L);
+    if (s1 >= s0 - 1e-9 && L > 0) {
+      if (!out.length) out.push(at(i, s0 - run));
+      out.push(at(i, s1 - run));
+    }
+    run += L;
+    if (run >= b) break;
+  }
+  return out;
+}
+
+function circlePts(c: P2, r: number, n = 40): P2[] {
+  return Array.from({ length: n }, (_, k) => [c[0] + r * Math.cos((2 * Math.PI * k) / n), c[1] + r * Math.sin((2 * Math.PI * k) / n)] as P2);
+}
+
+/**
+ * An open line made its width, as printed: its caps (round, flat, square,
+ * arrow) at the two ends, round bends, broken into dashes or dots if set.
+ * One or more outlines, anticlockwise (a line crossing itself keeps its outside).
+ */
+export function strokeRegions(f: Feature, plain = false): P2[][] {
+  let line = centreLine(f);
+  const w = f.stroke ?? DEFAULT_STROKE;
+  if (line.length < 2 || !(w > 0)) return [];
+  const caps: [Cap, Cap] = f.caps ?? ['round', 'round'];
+  const total = lenOf(line);
+  if (total < 1e-9) return [];
+  const extra: P2[][] = [];
+  const dirAt = (P: P2, Q: P2): P2 => { const L = Math.hypot(Q[0] - P[0], Q[1] - P[1]) || 1; return [(Q[0] - P[0]) / L, (Q[1] - P[1]) / L]; };
+  // arrow heads: the line stops at the head's base, the head's tip on the end point
+  let a0 = 0, a1 = total;
+  const head = (tip: P2, back: P2) => {
+    const d = dirAt(back, tip), L = Math.min(ARROW_LEN * w, room), H = (ARROW_WIDE * w) / 2;
+    const base: P2 = [tip[0] - d[0] * L, tip[1] - d[1] * L];
+    extra.push([tip, [base[0] - d[1] * H, base[1] + d[0] * H], [base[0] + d[1] * H, base[1] - d[0] * H]]);
+  };
+  const room = total / 2;
+  // the head points the way the line runs at its end
+  if (caps[0] === 'arrow') { a0 = Math.min(ARROW_LEN * w, room) * 0.98; head(line[0], line[1]); }
+  if (caps[1] === 'arrow') { a1 = total - Math.min(ARROW_LEN * w, room) * 0.98; head(line[line.length - 1], line[line.length - 2]); }
+  if (a0 > 0 || a1 < total) line = between(line, a0, a1);
+  const dotted = !plain && f.dash?.kind === 'dot';     // dots are round already: only arrows go on their ends
+  // square ends stick out half the width past the point
+  const S = line.length;
+  if (caps[0] === 'square' && !dotted) { const d = dirAt(line[1], line[0]); line[0] = [line[0][0] + d[0] * w / 2, line[0][1] + d[1] * w / 2]; }
+  if (caps[1] === 'square' && !dotted) { const d = dirAt(line[S - 2], line[S - 1]); line[S - 1] = [line[S - 1][0] + d[0] * w / 2, line[S - 1][1] + d[1] * w / 2]; }
+  if (caps[0] === 'round' && !dotted) extra.push(circlePts(line[0], w / 2));
+  if (caps[1] === 'round' && !dotted) extra.push(circlePts(line[S - 1], w / 2));
+  // the pieces: the whole line, or its dashes, or its dots
+  const L = lenOf(line), dash = plain ? undefined : f.dash;
+  const pieces: P2[][] = [];
+  if (dash?.kind === 'dot') {
+    const step = Math.max(w + Math.max(0, dash.gap), w * 0.5);
+    const n = Math.max(1, Math.floor(L / step + 1e-9));
+    const off = (L - n * step) / 2;                     // centred along the line, the same space left at each end
+    for (let k = 0; k <= n; k++) { const at = between(line, 0, Math.min(L, off + k * step)).at(-1)!; extra.push(circlePts(at, w / 2, 24)); }
+  } else if (dash?.kind === 'dash' && dash.len > 1e-6) {
+    const g = Math.max(0, dash.gap);
+    for (let s = 0; s < L - 1e-9; s += dash.len + g) pieces.push(between(line, s, Math.min(L, s + dash.len)));
+  } else pieces.push(line);
+  const co = new ClipperLib.ClipperOffset(2, 0.002 * SC);
+  for (const pc of pieces) if (pc.length >= 2) co.AddPath(toIP(pc), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenButt);
+  const body: IP[] = [];
+  co.Execute(body, (w / 2) * SC);
+  const c = new ClipperLib.Clipper();
+  c.AddPaths(body, ClipperLib.PolyType.ptSubject, true);
+  c.AddPaths(extra.map((e) => toIP(signedArea(e) >= 0 ? e : [...e].reverse())), ClipperLib.PolyType.ptClip, true);
+  const out: IP[] = [];
+  c.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  return out.map(fromIP).filter((q) => q.length >= 3 && signedArea(q) > 1e-9);
+}
+
 export function profile(f: Feature, segs = 48): P2[] {
-  if (f.type === 'path') return strokeOutline(centreLine(f), f.stroke ?? DEFAULT_STROKE);
+  // an open line's outline as one piece (no dashes): for picking it and its box
+  if (f.type === 'path') return strokeRegions(f, true).sort((a, b) => signedArea(b) - signedArea(a))[0] ?? [];
   if (f.teardrop && canTeardrop(f) && !(f.type === 'hole' && f.hole?.kind === 'shaft')) {
     const R = f.type === 'hole' && f.hole ? f.hole.d / 2 : f.r;
     return teardropPoints(f.cu, f.cv, R, upIn(f.view)!, segs);

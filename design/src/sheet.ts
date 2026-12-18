@@ -4,8 +4,8 @@
 // picks (Option-click), handles, dimensions, T-square guides and pan/zoom.
 
 import type { Dim, Feature, ViewName, Vec3, P2 } from './model.js';
-import { squareTo, newId, profile, bodyOutline, areaBox, boxCorners, sharedCorner, sideSegs as modelSideSegs, verts, instances, applyOps, featureCorners, isShape, bulgeMid, slotPath, rotateFeature, bezierAt, centreLine, type Ctrl } from './model.js';
-import { anchors, canOutline, deletePoint, movePoint, moveHandle, recentre, sideAt, splitSide, toggleSmooth, toOutline } from './pathedit.js';
+import { squareTo, newId, profile, bodyOutline, areaBox, boxCorners, sharedCorner, sideSegs as modelSideSegs, verts, instances, applyOps, featureCorners, isShape, bulgeMid, slotPath, rotateFeature, bezierAt, centreLine, strokeRegions, type Ctrl } from './model.js';
+import { anchors, canOutline, minPoints, deletePoint, movePoint, moveHandle, recentre, sideAt, splitSide, toggleSmooth, toOutline } from './pathedit.js';
 import { SCREWS, SCREW_ORDER, holeFromTable } from './holes.js';
 import { defaultGear, outerRadius } from './gears.js';
 import { VIEWS, VIEW_ORDER, NEIGHBOURS, axisOf, parallel, layout, type Box2 } from './views.js';
@@ -303,8 +303,13 @@ export class Sheet {
     if (!first) return [];
     const f = this.st.feature(id);
     if (!f) return [first];
-    const out = [first];
     const V = VIEWS[view], F = VIEWS[f.view];
+    if (f.type === 'path' && parallel(f.view, view)) {
+      // an open line as printed: its caps, arrows, dashes or dots
+      const rs = strokeRegions(f);
+      return instances(f).flatMap((ops) => rs.map((r) => r.map(([u, v]) => { const q = V.toView(applyOps(F.toWorld(u, v, f.d0), ops)); return [q[0], q[1]] as [number, number]; })));
+    }
+    const out = [first];
     for (const ops of instances(f).slice(1)) {
       if (parallel(f.view, view)) {
         out.push(profile(f).map(([u, v]) => { const q = V.toView(applyOps(F.toWorld(u, v, f.d0), ops)); return [q[0], q[1]] as [number, number]; }));
@@ -1463,6 +1468,7 @@ export class Sheet {
     const f = id ? this.st.feature(id) : undefined;
     if (!f || !canOutline(f)) return null;
     if (f.type === 'poly') return f.pts && f.pts.length >= 3 ? { f, o: f } : null;
+    if (f.type === 'path') return f.pts && f.pts.length >= 2 ? { f, o: f } : null;
     const o: Feature = JSON.parse(JSON.stringify(f));
     return toOutline(o) ? { f, o } : null;
   }
@@ -1475,7 +1481,7 @@ export class Sheet {
 
   /** A rectangle, circle, slot or polygon becomes an outline the first time its points change. */
   private convert(f: Feature) {
-    if (f.type === 'poly') return;
+    if (f.type === 'poly' || f.type === 'path') return;
     const was = f.type;
     if (toOutline(f)) this.pendingNote = (`The ${was === 'rect' ? 'rectangle' : was} is an outline now, so its points can move (its size boxes are gone; Undo brings them back).`);
     if (!this.drag) this.showNote();
@@ -1538,8 +1544,8 @@ export class Sheet {
     const pk = this.pathPick;
     const f = pk ? this.st.feature(pk.id) : undefined;
     if (!pk || !f || this.st.tool !== 'direct' || this.st.one !== f.id) return false;
-    const n = f.type === 'poly' ? f.pts?.length || 0 : (this.directTarget()?.o.pts?.length || 0);
-    if (n <= 3) { this.onNote('An outline needs at least 3 points: delete the shape with the Select tool instead.'); return true; }
+    const n = f.type === 'poly' || f.type === 'path' ? f.pts?.length || 0 : (this.directTarget()?.o.pts?.length || 0);
+    if (n <= minPoints(f)) { this.onNote(f.type === 'path' ? 'A line needs at least 2 points: delete it with the Select tool instead.' : 'An outline needs at least 3 points: delete the shape with the Select tool instead.'); return true; }
     this.st.change(() => { this.convert(f); deletePoint(f, pk.i); recentre(f); });
     this.pathPick = null;
     this.relayout();
@@ -2161,8 +2167,11 @@ export class Sheet {
       for (const view of p.views) {
         const polys = this.outlines(view, id);
         if (!polys.length) continue;
-        parts.push(`<path class="ds-feat ${sideSel ? 'ds-selected-soft' : 'ds-selected'}" d="${path(view, polys[0], true)}"/>`);
-        if (polys.length > 1) parts.push(`<path class="ds-feat ds-selected-soft" d="${polys.slice(1).map((q) => path(view, q, true)).join('')}"/>`);
+        if (this.st.feature(id)?.type === 'path') {
+          // an open line's dashes or dots are all the line itself (copies are drawn with them)
+          parts.push(`<path class="ds-feat ${sideSel ? 'ds-selected-soft' : 'ds-selected'}" d="${polys.map((q) => path(view, q, true)).join('')}"/>`);
+        } else parts.push(`<path class="ds-feat ${sideSel ? 'ds-selected-soft' : 'ds-selected'}" d="${path(view, polys[0], true)}"/>`);
+        if (polys.length > 1 && this.st.feature(id)?.type !== 'path') parts.push(`<path class="ds-feat ds-selected-soft" d="${polys.slice(1).map((q) => path(view, q, true)).join('')}"/>`);
         if (st.one && !sideSel && st.tool !== 'direct') {
           for (const h of this.handles(view, id)) {
             const [x, y] = this.toSheet(view, h.u, h.v);

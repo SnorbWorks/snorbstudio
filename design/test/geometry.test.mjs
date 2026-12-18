@@ -100,3 +100,8 @@ test('an open line stood up from the top: a printed wall its width', () => {
   // two 10 mm legs + round ends/bend, 5 mm tall, on top of the cube
   near(r.volume, 8000 + (20 * 1.2 + Math.PI * 0.36) * 5, 5e-3);
 });
+
+test('a dashed printed line: only its dashes are built', () => {
+  const r = build(cube([feat({ type: 'path', pts: [[-5, 0], [5, 0]], stroke: 2, caps: ['flat', 'flat'], dash: { kind: 'dash', len: 2, gap: 2 }, d1: 21 })]));
+  near(r.volume, 8000 + 3 * 2 * 2 * 1, 5e-3);
+});
