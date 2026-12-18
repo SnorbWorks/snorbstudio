@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { newJob, newOp, IN, signedArea, pathLength } from './build/cam/job.mjs';
-import { passLevels, planJob, movesFor, gcode, offset, byBit, runTime } from './build/cam/toolpath.mjs';
+import { passLevels, passWords, planJob, movesFor, gcode, offset, byBit, runTime } from './build/cam/toolpath.mjs';
 import { importSvg, importDxf, importCad, pathPoints } from './build/cam/importers.mjs';
 import { newProject } from './build/model.mjs';
 import { holeFromTable } from './build/holes.mjs';
@@ -35,6 +35,36 @@ test('passes: a first pass and a finishing pass', () => {
   // middle passes are equal and no deeper than the bit's pass depth
   const mids = lv.slice(1, -1).map((z, i) => (i ? lv.slice(1, -1)[i - 1] : lv[0]) - z);
   mids.forEach((d) => { close(d, mids[0], 1e-9); assert.ok(d <= 0.2 * IN + 1e-9); });
+});
+
+test('passes: each cut keeps its own exact depth, split into equal passes no deeper than the bit takes', () => {
+  const b = bit();                       // 1/4" compression, 0.2" a pass
+  const depths = (d) => { const lv = passLevels(newOp('pocket', d), b); return lv.map((z, i) => (i ? lv[i - 1] : 0) - z); };
+  // 1" through: 5 x 0.2"
+  let ds = depths(1 * IN); assert.equal(ds.length, 5); ds.forEach((d) => close(d, 0.2 * IN, 1e-9));
+  // 0.3": 2 x 0.15", not 0.2" + 0.1"
+  ds = depths(0.3 * IN); assert.equal(ds.length, 2); ds.forEach((d) => close(d, 0.15 * IN, 1e-9));
+  // shallower than one pass: a single pass at its own depth, never the bit's 0.2"
+  ds = depths(0.1 * IN); assert.equal(ds.length, 1); close(ds[0], 0.1 * IN, 1e-9);
+  // never deeper than asked, never more than the bit takes
+  for (const d of [0.05, 0.21, 0.333, 0.75, 1.0, 1.37].map((x) => x * IN)) {
+    const lv = passLevels(newOp('pocket', d), b);
+    close(lv[lv.length - 1], -d, 1e-9);
+    lv.forEach((z, i) => assert.ok((i ? lv[i - 1] : 0) - z <= 0.2 * IN + 1e-9));
+  }
+});
+
+test('passes: a cut\'s own most-per-pass overrides the bit\'s', () => {
+  const op = { ...newOp('pocket', 0.5 * IN), maxPass: 0.1 * IN };
+  assert.equal(passLevels(op, bit()).length, 5);
+  assert.equal(passLevels({ ...op, maxPass: undefined }, bit()).length, 3);
+});
+
+test('passes: in words', () => {
+  const f = (mm) => +(mm / IN).toFixed(3) + '';
+  assert.equal(passWords(passLevels(newOp('pocket', 1 * IN), bit()), 0, f), '5 passes of 0.2');
+  assert.equal(passWords(passLevels(newOp('pocket', 0.1 * IN), bit()), 0, f), '1 pass');
+  assert.equal(passWords(passLevels({ ...newOp('pocket', 0.75 * IN), first: 0.05 * IN }, bit()), 0, f), '5 passes: 0.05 + 4 × 0.175');
 });
 
 test('passes: a cut that starts below the top (stepped part)', () => {

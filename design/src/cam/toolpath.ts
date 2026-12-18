@@ -5,7 +5,7 @@
 // tabs lift the bit over a strip of the outline on the deepest passes, and
 // each pass ramps in along the path instead of plunging straight down.
 import ClipperLib from 'clipper-lib';
-import { Bit, Contour, Job, Op, P2, bitOf, drillSpot, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
+import { Bit, Contour, Job, Op, P2, bitOf, drillSpot, maxPassOf, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
 
 const S = 1000; // clipper works in integers: µm
 
@@ -54,14 +54,22 @@ function inRegion(p: P2, region: P2[][]): boolean {
 
 // ------------------------------------------------------------ the pass plan
 
-/** The Z of the bottom of each pass, top to bottom: first pass, equal middles, finishing pass. */
+/**
+ * The Z of the bottom of each pass, top to bottom. The cut's own depth
+ * decides how deep it goes; the bit (or the cut's own setting) only caps how
+ * much one pass takes. The depth is split into equal passes no deeper than
+ * that cap, so a 0.3" pocket with a 0.2" cap is 2 x 0.15", and a 0.1" one is
+ * a single 0.1" pass. A light first pass and a finishing pass, if asked for,
+ * come off the top and bottom first. The last pass is always exactly the depth.
+ */
 export function passLevels(op: Op, bit: Bit): number[] {
   const top = op.z0, total = Math.max(0, op.depth), bottom = top - total;
   if (total <= 1e-6) return [];
-  const each = Math.max(0.05, bit.pass);
-  const first = Math.min(total, Math.max(0.05, op.first ?? each));
+  const each = Math.max(0.05, maxPassOf(op, bit));
+  const first = op.first && op.first > 0 ? Math.min(total, Math.max(0.05, op.first)) : 0;
   const finish = Math.min(Math.max(0, op.finish ?? 0), total - first);
-  const out = [top - first];
+  const out: number[] = [];
+  if (first > 1e-6) out.push(top - first);
   const middle = total - first - finish;
   if (middle > 1e-6) {
     const n = Math.ceil(middle / each - 1e-9);
@@ -70,6 +78,16 @@ export function passLevels(op: Op, bit: Bit): number[] {
   if (finish > 1e-6) out.push(bottom);
   out[out.length - 1] = bottom;
   return out;
+}
+
+/** "5 passes of 0.2", "0.05 + 2 x 0.35": a cut's passes in words (lengths through fmt). */
+export function passWords(levels: number[], top: number, fmt: (mm: number) => string): string {
+  const ds = levels.map((z, i) => (i ? levels[i - 1] : top) - z);
+  if (ds.length === 1) return `1 pass`;
+  const runs: [number, number][] = [];
+  for (const d of ds) { const r = runs[runs.length - 1]; if (r && Math.abs(r[0] - d) < 1e-4) r[1]++; else runs.push([d, 1]); }
+  if (runs.length === 1) return `${ds.length} passes of ${fmt(ds[0])}`;
+  return `${ds.length} passes: ${runs.map(([d, n]) => (n > 1 ? `${n} × ${fmt(d)}` : fmt(d))).join(' + ')}`;
 }
 
 // ------------------------------------------------------------ cuts

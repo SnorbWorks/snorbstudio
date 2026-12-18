@@ -2,7 +2,7 @@
 // outline to say how it's cut; the bit's paths show on the sheet as you go;
 // Export writes the ShopBot G-code (one file per bit).
 import { Bit, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
-import { Plan, byBit, gcode, movesFor, planJob, runTime } from './toolpath.js';
+import { Plan, byBit, gcode, movesFor, planJob, runTime, passWords } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
 import { Entry, GROUP_NAME, STEP_NAME, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
 
@@ -555,7 +555,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   const H = (t: string) => { const h = document.createElement('div'); h.className = 'ds-h'; h.textContent = t; panel.appendChild(h); return h; };
   const note = (t: string, cls = 'ds-note') => { const n = document.createElement('div'); n.className = cls; n.textContent = t; panel.appendChild(n); return n; };
-  function field(label: string, value: number | null, unit: string, set: (v: number) => void, opts: { min?: number; step?: number; title?: string } = {}) {
+  function field(label: string, value: number | null, unit: string, set: (v: number) => void, opts: { min?: number; step?: number; title?: string; blank?: { hint: string; clear: () => void } } = {}) {
     const row = document.createElement('label');
     row.className = 'ds-field';
     if (opts.title) row.title = opts.title;
@@ -563,8 +563,9 @@ export function mount(root: HTMLElement, studio: Studio) {
     const inp = document.createElement('input');
     inp.type = 'number'; inp.step = String(opts.step ?? 'any');
     inp.value = value === null ? '' : String(value);
-    if (value === null) inp.placeholder = 'mixed';
+    if (value === null) inp.placeholder = opts.blank ? opts.blank.hint : 'mixed';
     inp.onchange = () => {
+      if (opts.blank && inp.value.trim() === '') { opts.blank.clear(); return; }
       const v = parseFloat(inp.value);
       if (!Number.isFinite(v) || (opts.min !== undefined && v < opts.min)) { inp.value = value === null ? '' : String(value); return; }
       set(v);
@@ -646,8 +647,14 @@ export function mount(root: HTMLElement, studio: Studio) {
     }
 
     H(kind === 'drill' ? 'Pecks' : 'Passes');
-    field('First pass', num(ops.map((o) => o.first ?? bitOf(job, o).pass), L), units, (v) => all((o) => { o.first = fromL(v); }), { min: 0.001, title: 'How deep the first pass goes (a light first pass keeps a compression bit\'s top edge clean)' });
-    field('Then each', num(ops.map((o) => bitOf(job, o).pass), L), units, (v) => all((o) => { const bb = bitOf(job, o); bb.pass = fromL(v); }), { min: 0.001, title: `Depth per pass for the ${b.name} (changes the bit)` });
+    const cap = same(ops.map((o) => bitOf(job, o).pass));
+    field('Max depth per pass', cap === null ? null : +L(cap).toFixed(4), units, (v) => all((o) => { bitOf(job, o).pass = fromL(v); }),
+      { min: 0.001, title: `The most the ${b.name} takes in one pass, kept with the bit. Each cut's own depth is split into equal passes no deeper than this; a shallower cut is one pass at its own depth.` });
+    const own = same(ops.map((o) => (o.maxPass && o.maxPass > 0 ? +L(o.maxPass).toFixed(4) : -1)));
+    field('This cut: at most', own === null || own < 0 ? null : own, units, (v) => all((o) => { o.maxPass = v > 0 ? fromL(v) : undefined; }),
+      { min: 0, title: 'Only for the selected cut(s): the most per pass, in place of the bit\'s (e.g. lighter in hard material). Empty = the bit\'s.',
+        blank: { hint: own === null ? 'mixed' : 'the bit’s', clear: () => all((o) => { o.maxPass = undefined; }) } });
+    field('Light first pass', num(ops.map((o) => o.first ?? 0), L), units, (v) => all((o) => { o.first = v > 0 ? fromL(v) : undefined; }), { min: 0, title: 'A shallow first pass, then the rest split equally (keeps a compression bit\'s top edge clean). 0 = none: every pass the same.' });
     field('Finishing pass', num(ops.map((o) => o.finish ?? 0), L), units, (v) => all((o) => { o.finish = fromL(v); }), { min: 0, title: 'A last, light pass at full depth for a clean bottom edge (0 = none)' });
     const levels = ops.length === 1 ? passCount(ops[0]) : null;
     if (levels) note(levels);
@@ -668,11 +675,8 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   function passCount(op: Op): string {
     const c = plan?.cuts.find((k) => k.op === op);
-    const lv = c ? c.levels : null;
-    if (!lv) return '';
-    const top = op.z0;
-    const ds = lv.map((z, i) => (i ? lv[i - 1] : top) - z);
-    return `${lv.length} pass${lv.length > 1 ? 'es' : ''}: ${ds.map((x) => fmt(x)).join(' + ')} ${units}`;
+    if (!c || !c.levels.length) return '';
+    return `${fmt(op.depth)} ${units} deep in ${passWords(c.levels, op.z0, (mm) => `${fmt(mm)} ${units}`)}`;
   }
 
   function partPanel(pl: Placed, part: Part) {
@@ -832,8 +836,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       const body = document.createElement('div'); body.className = 'cm-ord-body';
       const t = document.createElement('b'), sub = document.createElement('span');
       t.textContent = `${++cutNo}. ${e.cut.label}`;
-      const deep = -e.cut.levels[e.cut.levels.length - 1];
-      sub.textContent = `${GROUP_NAME[e.group]} · ${fmt(deep)} ${units} deep${e.cut.levels.length > 1 ? ` in ${e.cut.levels.length} passes` : ''}`;
+      sub.textContent = `${GROUP_NAME[e.group]} · ${fmt(e.cut.op.depth)} ${units} deep in ${passWords(e.cut.levels, e.cut.op.z0, (mm) => fmt(mm))}`;
       body.append(t, sub);
       if (e.warn) { const w = document.createElement('span'); w.className = 'cm-ord-warn'; w.textContent = `⚠ ${e.warn}`; body.appendChild(w); }
       const key = e.cut.key;
@@ -982,7 +985,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     field('Diameter', +L(b.dia).toFixed(4), units, (v) => set((x) => { x.dia = fromL(v); }), { min: 0.01 });
     field('Feed', +(b.feed / (units === 'in' ? IN : 1)).toFixed(1), feedU(), (v) => set((x) => { x.feed = units === 'in' ? v * IN : v; }), { min: 1 });
     field('Plunge', +(b.plunge / (units === 'in' ? IN : 1)).toFixed(1), feedU(), (v) => set((x) => { x.plunge = units === 'in' ? v * IN : v; }), { min: 1 });
-    field('Depth per pass', +L(b.pass).toFixed(4), units, (v) => set((x) => { x.pass = fromL(v); }), { min: 0.01 });
+    field('Max depth per pass', +L(b.pass).toFixed(4), units, (v) => set((x) => { x.pass = fromL(v); }), { min: 0.01, title: 'The most this bit takes in one pass. Each cut is split into equal passes no deeper than this, and always ends exactly at its own depth.' });
     field('Stepover', Math.round(b.stepover * 100), '%', (v) => set((x) => { x.stepover = Math.max(5, Math.min(95, v)) / 100; }), { min: 5, title: 'Pockets: how far over each ring or row moves, as a share of the bit' });
     const row = document.createElement('div'); row.className = 'cm-row';
     const add = document.createElement('button'); add.className = 'btn ghost sm'; add.textContent = 'New bit';

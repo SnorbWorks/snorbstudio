@@ -19,7 +19,8 @@ export interface Op {
   tabs: number[];         // tabs, as fractions round the outline (0..1)
   tabWidth: number;       // across the tab, in the finished part
   tabThick: number;       // how much material the tab leaves (from the bottom of the cut)
-  first?: number;         // first pass depth (else the bit's pass depth)
+  first?: number;         // a light first pass this deep (0/undefined: none, every pass the same)
+  maxPass?: number;       // this cut's own most per pass (0/undefined: the bit's)
   finish?: number;        // finishing pass depth (0/undefined: none)
   ramp: number;           // ramp-in angle (0 = plunge straight down)
   dir: 'climb' | 'conventional';
@@ -46,7 +47,7 @@ export interface Bit {
   angle?: number;         // V-bit included angle
   feed: number;           // mm/min
   plunge: number;         // mm/min
-  pass: number;           // depth per pass, mm
+  pass: number;           // the most it cuts in one pass, mm (each cut is split into equal passes no deeper)
   stepover: number;       // 0..1 of the diameter (pockets)
 }
 
@@ -127,6 +128,11 @@ export function bitOfSize(job: Job, d: number, tol = 0.1): Bit | null {
   let best: Bit | null = null;
   for (const b of job.bits) if (b.type !== 'vbit' && b.type !== 'surfacing' && Math.abs(b.dia - d) <= tol && (!best || Math.abs(b.dia - d) < Math.abs(best.dia - d))) best = b;
   return best;
+}
+
+/** The most a cut takes in one pass: its own setting, else its bit's. */
+export function maxPassOf(op: Op, bit: Bit): number {
+  return op.maxPass && op.maxPass > 0 ? op.maxPass : bit.pass;
 }
 
 export function bitOf(job: Job, op: Op): Bit {
