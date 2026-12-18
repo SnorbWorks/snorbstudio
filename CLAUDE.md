@@ -71,6 +71,10 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   Klipper won't start. Never copy files into the Pi's checkout by hand: a
   dirty checkout blocks updates.
 - So **every push to master goes live on the printer**: test first.
+- After an update the open page **reloads itself** (owner, 2026-12-18: like the
+  office copy): a 10 s count on the update banner, with Not now. It waits
+  while a reload would lose something (`reloadHold()` in `web/js/ui.js`:
+  typing in a box, a dialog open, slicing, a plate model not in the Library).
 
 ## Office copy and Settings
 

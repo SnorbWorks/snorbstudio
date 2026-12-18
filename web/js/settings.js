@@ -6,7 +6,7 @@
 // Which laser engravers show is different: that is kept in the browser (localStorage
 // `studio.burn.hidden`), so each engraver's own computer can show just its own.
 
-import { $, $$, el, toast, confirmBox, attempt, fmtDate } from './ui.js';
+import { $, $$, el, toast, confirmBox, attempt, fmtDate, reloadHold } from './ui.js';
 import { mr } from './moonraker.js';
 
 // `startsOn: 'office'` = a new app that starts switched off, except on the office copy
@@ -107,14 +107,27 @@ export function initSettings(app, office, appOf, lastPageOf) {
     return j;
   }
   // The page's own code is whatever was installed when it loaded; after an
-  // update, offer a reload (not automatic: it would drop models on the plate).
+  // update it reloads itself (owner's choice, like the office copy) after a
+  // 10 s count, waiting while a reload would lose something (reloadHold).
+  let reloadTimer = null, reloadOff = false;
   function checkPageVersion(u) {
     const sha = u?.version?.sha;
     if (!sha) return;
     if (!loadedSha) loadedSha = sha;
     if (sha === loadedSha) return;
-    $('#ub-msg').textContent = ` – reload to use the new version (${u.version.subject}).`;
     $('#update-banner').classList.remove('hidden');
+    if (reloadTimer || reloadOff) return;
+    const subject = u.version.subject;
+    let left = 10;
+    const tick = () => {
+      const hold = reloadHold();
+      if (hold) { left = 10; $('#ub-msg').textContent = ` – it reloads by itself once ${hold}.`; return; }
+      if (left <= 0) { clearInterval(reloadTimer); location.reload(); return; }
+      $('#ub-msg').textContent = ` – reloading in ${left} s for the new version (${subject}).`;
+      left--;
+    };
+    tick();
+    reloadTimer = setInterval(tick, 1000);
   }
   // SnorbStudio restarts mid-install, so keep asking (failures included)
   // until it answers as not installing - for up to 3 minutes.
@@ -185,6 +198,11 @@ export function initSettings(app, office, appOf, lastPageOf) {
   }
   if (!office) {
     $('#ub-reload').onclick = () => location.reload();
+    $('#ub-later').onclick = () => {
+      reloadOff = true; clearInterval(reloadTimer); reloadTimer = null;
+      $('#ub-msg').textContent = ' – reload when you’re ready.';
+      $('#ub-later').classList.add('hidden');
+    };
     const poll = () => piAsk('').catch(() => {});
     poll();
     setInterval(poll, 5 * 60 * 1000);

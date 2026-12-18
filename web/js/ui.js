@@ -14,6 +14,17 @@ export function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+// Things that would be lost if the page reloaded right now. Each check returns
+// why to wait ('slicing is done'), or '' when a reload is fine.
+export const reloadHolds = [];
+export function reloadHold() {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return 'you click out of the box you’re typing in';
+  if (!$('#modal')?.classList.contains('hidden') || document.querySelector('.ds-modal')) return 'the open box is closed';
+  for (const f of reloadHolds) { const r = f(); if (r) return r; }
+  return '';
+}
+
 export function toast(msg, kind = '', ms = 4500) {
   const t = el('div', { class: `toast ${kind}` }, msg);
   $('#toasts').append(t);

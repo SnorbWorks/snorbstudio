@@ -11,7 +11,7 @@ import * as T from './mesh_tools.js';
 import { GcodePreview, parseGcode, FEATURES } from './gcode_preview.js';
 import { mr, printerKey, printerKeyFor, printerList, PRINTER_KEY } from './moonraker.js';
 import { buildShape, shapeName, shapeForm } from './shapes.js';
-import { $, $$, el, toast, attempt, confirmBox, fmtBytes, fmtDate, debounce } from './ui.js';
+import { $, $$, el, toast, attempt, confirmBox, fmtBytes, fmtDate, debounce, reloadHolds } from './ui.js';
 import * as fil from './filaments.js';
 
 const MAX_LIVE_FACES = 150000;     // repaint overhangs while dragging below this
@@ -37,6 +37,8 @@ export function initPrepare(theApp) {
   refreshForecast();
   app.onPage((p) => { viewer.active = p === 'prepare'; if (viewer.active) viewer.resize(); });
   mr.on('status', followPrint);
+  reloadHolds.push(() => (currentJob ? 'slicing is done'
+    : models().some((m) => !m.userData.lib) ? 'you press Reload page (a model on the plate isn’t in the Library and would be lost)' : ''));
   return { addFiles, loadFromLibrary, previewFile, sendFromDesign };
 }
 
