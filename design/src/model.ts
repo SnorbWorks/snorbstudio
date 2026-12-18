@@ -1,6 +1,7 @@
 // The project: a body (stock block) plus an ordered list of features. Every
 // view, the 3D preview and the STL are made from this and nothing else.
 
+import ClipperLib from 'clipper-lib';
 import { VIEWS } from './views.js';
 import type { Section } from './section.js';
 import { type GearSpec, gearOutline, rackOutline, outerRadius, pitchRadius, place } from './gears.js';
@@ -56,7 +57,7 @@ export function bodyOutline(p: Project, n = 64): P2[] {
   return [[s.min[0], s.min[1]], [s.max[0], s.min[1]], [s.max[0], s.max[1]], [s.min[0], s.max[1]]];
 }
 
-export type ShapeType = 'rect' | 'circle' | 'polygon' | 'poly' | 'gear' | 'text' | 'hole' | 'slot';
+export type ShapeType = 'rect' | 'circle' | 'polygon' | 'poly' | 'gear' | 'text' | 'hole' | 'slot' | 'path';
 
 export interface TextSpec { s: string; size: number; bold: boolean }
 /**
@@ -93,7 +94,8 @@ export interface Feature {
   corners?: number[]; // per corner, overriding corner (rect: 0 (-u,-v) 1 (+u,-v) 2 (+u,+v) 3 (-u,+v))
   sides?: number;     // polygon
   rot?: number;       // polygon / gear / text / slot: turned this many degrees
-  pts?: P2[];         // poly: corners relative to (cu, cv)
+  pts?: P2[];         // poly: corners relative to (cu, cv); path: its points, start to end
+  stroke?: number;    // path (an open line): how wide it is made (printed), mm. A router follows its centre line.
   bulges?: number[];  // poly: side k (corner k to k+1) bowed into an arc; how far its middle sits right of the straight side, going corner k to k+1 (mm)
   curves?: (Ctrl | null)[];   // poly: side k a Bézier curve: its two handles (relative to cu, cv), going corner k to k+1 (the pen tool)
   smooth?: boolean[];         // poly: corner k is a smooth point (its two handles move as one)
@@ -477,7 +479,44 @@ export function teardropPoints(cu: number, cv: number, R: number, up: P2, segs =
   return out;
 }
 
+/** The default width of a new open line (mm). */
+export const DEFAULT_STROKE = 1;
+
+/** An open line's centre line, start to end, curves as short straights, in its view's (u, v). */
+export function centreLine(f: Feature): P2[] {
+  const pts = (f.pts || []).map(([u, v]) => [f.cu + u, f.cv + v] as P2);
+  const out: P2[] = [];
+  pts.forEach((P, k) => {
+    out.push(P);
+    const Q = pts[k + 1], q = f.curves?.[k];
+    if (Q && q) {
+      const c1: P2 = [f.cu + q[0][0], f.cv + q[0][1]], c2: P2 = [f.cu + q[1][0], f.cv + q[1][1]];
+      for (let i = 1; i < 16; i++) out.push(bezierAt(P, c1, c2, Q, i / 16));
+    }
+  });
+  return out;
+}
+
+/**
+ * An open line made its width: round ends and round bends, as one outline
+ * (anticlockwise). A line that crosses itself keeps its outside only.
+ */
+export function strokeOutline(line: P2[], width: number): P2[] {
+  if (line.length < 2 || !(width > 0)) return [];
+  const S = 1e4;
+  const co = new ClipperLib.ClipperOffset(2, 0.002 * S);
+  co.AddPath(line.map(([x, y]) => ({ X: Math.round(x * S), Y: Math.round(y * S) })), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+  const out: { X: number; Y: number }[][] = [];
+  co.Execute(out, (width / 2) * S);
+  if (!out.length) return [];
+  const pts = out.map((p) => p.map((q) => [q.X / S, q.Y / S] as P2));
+  pts.sort((a, b) => Math.abs(signedArea(b)) - Math.abs(signedArea(a)));
+  const best = pts[0];
+  return signedArea(best) >= 0 ? best : best.reverse();
+}
+
 export function profile(f: Feature, segs = 48): P2[] {
+  if (f.type === 'path') return strokeOutline(centreLine(f), f.stroke ?? DEFAULT_STROKE);
   if (f.teardrop && canTeardrop(f) && !(f.type === 'hole' && f.hole?.kind === 'shaft')) {
     const R = f.type === 'hole' && f.hole ? f.hole.d / 2 : f.r;
     return teardropPoints(f.cu, f.cv, R, upIn(f.view)!, segs);
@@ -767,7 +806,7 @@ export function rotateFeature(f: Feature, pivot: Vec3, axis: Vec3, deg: number):
       f.pts = rotatePts([[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]], 0, 0, a);
       f.w = 0; f.h = 0;
     }
-  } else if (f.type === 'poly' && f.pts) {
+  } else if ((f.type === 'poly' || f.type === 'path') && f.pts) {
     f.pts = rotatePts(f.pts, 0, 0, a).map(([u, v]) => [+u.toFixed(9), +v.toFixed(9)] as P2);
     if (f.curves) f.curves = f.curves.map((c) => c && rotatePts(c, 0, 0, a).map(([u, v]) => [+u.toFixed(9), +v.toFixed(9)] as P2) as Ctrl);
   } else if (f.type === 'polygon' || f.type === 'gear' || f.type === 'text' || f.type === 'slot') {
@@ -884,6 +923,10 @@ export function scaleFeature(f: Feature, pivot: Vec3, from: ViewName, sx: number
     else if (Math.abs(rot) < 1e-9) { f.w = fix(f.w * su); f.h = fix(f.h * sv); }
     else if (Math.abs(rot - 90) < 1e-9) { f.w = fix(f.w * sv); f.h = fix(f.h * su); }
     else { toPoly(profile({ ...f, cu: f0u, cv: f0v })); f.corner = 0; }
+  } else if (f.type === 'path' && f.pts) {
+    // its points move; its width stays (like a bit or a nozzle)
+    f.pts = f.pts.map(S);
+    if (f.curves) f.curves = f.curves.map((c) => c && (c.map(S) as Ctrl));
   } else if (f.type === 'poly' && f.pts) {
     const arcs = (f.bulges || []).some((b) => Math.abs(b) > 1e-12);
     if (arcs && !even) {

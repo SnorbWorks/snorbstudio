@@ -304,3 +304,17 @@ test('drill: a bit that is not the hole size is warned about', () => {
   const plan = planJob(j);
   assert.ok(plan.warnings.some((w) => /drilled with/.test(w)));
 });
+
+test('SnorbCAD open line: routed on its centre line, to its depth', () => {
+  const p = newProject();
+  p.stock = { min: [0, 0, 0], max: [100, 60, 18] };
+  p.features = [{ id: 'l', type: 'path', view: 'top', cu: 50, cv: 30, w: 0, h: 0, r: 0, corner: 0, d0: 18, d1: 15, op: 'cut', through: false,
+    pts: [[-20, 0], [0, 10], [20, 0]], stroke: 3 }];
+  const { part } = importCad(p);
+  const ln = part.contours.find((c) => !c.closed);
+  assert.ok(ln, 'an open contour');
+  assert.equal(ln.op.kind, 'on');
+  close(ln.op.depth, 3, 1e-9);
+  assert.deepEqual(ln.pts.map(([x, y]) => [+x.toFixed(3), +y.toFixed(3)]), [[30, 30], [50, 40], [70, 30]]);
+  assert.equal(ln.note, 'Line');
+});

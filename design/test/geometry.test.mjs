@@ -88,3 +88,15 @@ test('a rectangle with all four corners rounded the same', () => {
   const r = build(cube([feat({ w: 20, h: 20, d0: 20, d1: 30, corner: 4 })]));
   near(r.volume, 8000 + (400 - 4 * (16 - Math.PI * 4)) * 10, 1e-4);
 });
+
+test('an open line cut into the top: a groove its width, round ends', () => {
+  // 10 mm straight line, 2 mm wide, 1 mm deep: 10 x 2 plus two half-circle ends
+  const r = build(cube([feat({ type: 'path', pts: [[-5, 0], [5, 0]], stroke: 2, d1: 19, op: 'cut' })]));
+  near(r.volume, 8000 - (10 * 2 + Math.PI) * 1, 2e-3);
+});
+
+test('an open line stood up from the top: a printed wall its width', () => {
+  const r = build(cube([feat({ type: 'path', pts: [[-5, -5], [5, -5], [5, 5]], stroke: 1.2, d1: 25 })]));
+  // two 10 mm legs + round ends/bend, 5 mm tall, on top of the cube
+  near(r.volume, 8000 + (20 * 1.2 + Math.PI * 0.36) * 5, 5e-3);
+});

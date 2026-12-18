@@ -2,7 +2,7 @@
 // or a SnorbCAD part. Everything comes out as mm, Y up, curves flattened to
 // short straight lines (fine enough for a router: 0.02 mm off the curve).
 import { Contour, P2, Part, camId, guessOps, newOp, signedArea } from './job.js';
-import { Feature, Project, applyOps, bodyOutline, depthRange, fitOf, instances, isShape, profile } from '../model.js';
+import { Feature, Project, applyOps, centreLine, bodyOutline, depthRange, fitOf, instances, isShape, profile } from '../model.js';
 import { VIEWS } from '../views.js';
 import { holeLabel } from '../holes.js';
 
@@ -477,6 +477,19 @@ export function importCad(p: Project, name = p.name): { part: Part; notes: strin
     }
     const grow = fitOf(f, p);
     for (const ops of instances(f)) {
+      if (f.type === 'path') {
+        // an open line: the bit runs along its centre line, to the line's depth
+        if (f.op !== 'cut') { notes.push(`${nameOf(f)} stands up from the face — a router can't add it; make it a cut to route it`); break; }
+        const line = centreLine(f).map(([u, v]) => { const w = applyOps(VIEWS[f.view].toWorld(u, v, 0), ops); return [w[0], w[1]] as P2; });
+        const [lo, hi] = depthRange(f, p);
+        const zs = f.view === 'top' ? [lo, hi] : [-hi, -lo];
+        const cutTop = Math.min(zTop, zs[1]), cutBot = Math.max(zBot, zs[0]);
+        if (cutTop - cutBot <= 1e-6 || line.length < 2) continue;
+        const op = newOp('on', cutTop - cutBot);
+        op.z0 = cutTop - zTop;
+        contours.push({ id: camId('k'), pts: line, closed: false, op, note: nameOf(f) });
+        continue;
+      }
       let pts = outline(f, grow).map(([u, v]) => {
         const w = applyOps(VIEWS[f.view].toWorld(u, v, 0), ops);
         return [w[0], w[1]] as P2;
@@ -538,5 +551,5 @@ function circle(c: [number, number, number], r: number): P2[] { return circleUV(
 function nameOf(f: Feature): string {
   if (f.type === 'hole' && f.hole?.kind === 'drill') return holeLabel(f.hole);
   if (f.type === 'hole' && f.hole) return `${f.hole.size.replace('_', '.')} hole`;
-  return ({ rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', poly: 'Outline', gear: 'Gear', text: 'Text', slot: 'Slot' } as Record<string, string>)[f.type] || f.type;
+  return ({ rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', poly: 'Outline', path: 'Line', gear: 'Gear', text: 'Text', slot: 'Slot' } as Record<string, string>)[f.type] || f.type;
 }

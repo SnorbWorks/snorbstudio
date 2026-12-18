@@ -3,7 +3,7 @@
 import { copiesOf, differs, members } from './components.js';
 import type { Dim, Feature, MeasureGuide, Vec3 } from './model.js';
 import { presetOf } from './newpartdialog.js';
-import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, type RevolveSide } from './model.js';
+import { AREA_PRESETS, makeLid, bodyShape, setBodyShape, BODY_NAMES, type BodyShape, cornerRadii, depthRange, sharedCorner, verts, into, isShape, bounds2d, dot, boxCorners, takesFit, hasArcs, canTeardrop, canRevolve, revolveAxis, centreLine, DEFAULT_STROKE, type RevolveSide } from './model.js';
 import { holeLabel, KIND_LABEL, SCREWS, SHAFTS, DRILLS } from './holes.js';
 import { rememberFit, calibratedFit, align, distribute, selectionUnits, type AlignHow } from './state.js';
 import { pitchRadius, outerRadius } from './gears.js';
@@ -31,7 +31,7 @@ export interface PanelHooks {
 }
 
 const NAMES: Record<string, string> = {
-  rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', poly: 'Outline', gear: 'Gear', text: 'Text', fillet: 'Fillet', hole: 'Hole', slot: 'Slot',
+  rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', poly: 'Outline', path: 'Line', gear: 'Gear', text: 'Text', fillet: 'Fillet', hole: 'Hole', slot: 'Slot',
 };
 
 export function featureName(f: Feature): string {
@@ -589,6 +589,11 @@ export class Panel {
         out.push(this.num('Across corners', 2 * f.r, (v) => { f.r = v / 2; }, { min: 0 }));
         out.push(this.num('Across flats', 2 * f.r * Math.cos(Math.PI / n), (v) => { f.r = v / 2 / Math.cos(Math.PI / n); }, { min: 0, title: 'What a spanner measures (even sides)' }));
         out.push(...this.cornerFields(f));
+      } else if (f.type === 'path') {
+        out.push(this.num('Line width', f.stroke ?? DEFAULT_STROKE, (v) => { f.stroke = v; st.rememberStroke(v); }, { min: 0.05,
+          title: 'How wide the line is made: printed this wide in SnorbPrint. In SnorbCAM the bit follows its centre line, so there the bit sets the width.' }));
+        const L = centreLine(f).reduce((a, q, i, all) => (i ? a + Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1]) : 0), 0);
+        out.push(this.h(`An open line ${this.toUnits(L).toFixed(st.p.precision)} ${st.p.units} long. Printed: its width. Routed: the bit runs along its centre line (dashed).`, 'ds-note'));
       } else if (f.type === 'poly') {
         const [u0, v0, u1, v1] = bounds2d(f);
         const scale = (k: 0 | 1, size: number) => {

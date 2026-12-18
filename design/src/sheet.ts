@@ -4,7 +4,7 @@
 // picks (Option-click), handles, dimensions, T-square guides and pan/zoom.
 
 import type { Dim, Feature, ViewName, Vec3, P2 } from './model.js';
-import { squareTo, newId, profile, bodyOutline, areaBox, boxCorners, sharedCorner, sideSegs as modelSideSegs, verts, instances, applyOps, featureCorners, isShape, bulgeMid, slotPath, rotateFeature, bezierAt, type Ctrl } from './model.js';
+import { squareTo, newId, profile, bodyOutline, areaBox, boxCorners, sharedCorner, sideSegs as modelSideSegs, verts, instances, applyOps, featureCorners, isShape, bulgeMid, slotPath, rotateFeature, bezierAt, centreLine, type Ctrl } from './model.js';
 import { anchors, canOutline, deletePoint, movePoint, moveHandle, recentre, sideAt, splitSide, toggleSmooth, toOutline } from './pathedit.js';
 import { SCREWS, SCREW_ORDER, holeFromTable } from './holes.js';
 import { defaultGear, outerRadius } from './gears.js';
@@ -1554,9 +1554,11 @@ export class Sheet {
     const pts = this.line?.pts;
     if (pts && pts.length >= 3) {
       const [fx, fy] = this.toSheet(view, pts[0][0], pts[0][1]);
-      if (Math.hypot(fx - x, fy - y) * this.zoom <= PICK_PX + 2) { this.finishLine(); return; }
+      if (Math.hypot(fx - x, fy - y) * this.zoom <= PICK_PX + 2) { this.finishLine(true); return; }
     }
     [u, v] = this.linePoint(view, u, v, e.shiftKey, e.altKey);
+    // snapped right onto the first point: that closes it too
+    if (pts && pts.length >= 3 && Math.hypot(pts[0][0] - u, pts[0][1] - v) < 1e-6) { this.finishLine(true); return; }
     this.guides = [];
     if (!this.line) this.line = { view, pts: [], outs: [] };
     const last = this.line.pts[this.line.pts.length - 1];
@@ -1574,10 +1576,12 @@ export class Sheet {
     return [u, v];
   }
 
-  private finishLine() {
+  /** Done drawing: closed (clicked back on the first point) makes a shape; otherwise an open line. */
+  private finishLine(close = false) {
     const l = this.line;
     this.line = null;
-    if (!l || l.pts.length < 3) { this.render(); return; }
+    if (!l || l.pts.length < 2) { this.render(); return; }
+    if (!close || l.pts.length < 3) { this.finishOpenLine(l); return; }
     const us = l.pts.map((p) => p[0]), vs = l.pts.map((p) => p[1]);
     const cu = (Math.min(...us) + Math.max(...us)) / 2, cv = (Math.min(...vs) + Math.max(...vs)) / 2;
     const rel = (p: P2): P2 => [round4(p[0] - cu), round4(p[1] - cv)];
@@ -1590,6 +1594,26 @@ export class Sheet {
     const f: Feature = {
       id: newId(), type: 'poly', view: l.view, cu, cv, w: 0, h: 0, r: 0, corner: 0,
       pts: l.pts.map(rel), d0: 0, d1: 0, op: 'add', through: false,
+      ...(curves.some(Boolean) ? { curves, smooth: outs.map((o) => !!o) } : {}),
+    };
+    this.newShape(f, l.view);
+  }
+
+  /** An open line: a path the bit follows on its centre line, printed its width. */
+  private finishOpenLine(l: { view: ViewName; pts: P2[]; outs: (P2 | null)[] }) {
+    const us = l.pts.map((p) => p[0]), vs = l.pts.map((p) => p[1]);
+    const cu = (Math.min(...us) + Math.max(...us)) / 2, cv = (Math.min(...vs) + Math.max(...vs)) / 2;
+    const rel = (p: P2): P2 => [round4(p[0] - cu), round4(p[1] - cv)];
+    const outs = l.outs, n = l.pts.length;
+    const inOf = (i: number): P2 | null => outs[i] ? [2 * l.pts[i][0] - outs[i]![0], 2 * l.pts[i][1] - outs[i]![1]] : null;
+    // side k runs point k to k+1; the last point has no side after it
+    const curves = l.pts.slice(0, n - 1).map((P, k) => {
+      const Q = l.pts[k + 1], c1 = outs[k], c2 = inOf(k + 1);
+      return c1 || c2 ? [rel(c1 ?? P), rel(c2 ?? Q)] as Ctrl : null;
+    });
+    const f: Feature = {
+      id: newId(), type: 'path', view: l.view, cu, cv, w: 0, h: 0, r: 0, corner: 0,
+      pts: l.pts.map(rel), d0: 0, d1: 0, op: 'add', through: false, stroke: this.st.lastStroke,
       ...(curves.some(Boolean) ? { curves, smooth: outs.map((o) => !!o) } : {}),
     };
     this.newShape(f, l.view);
@@ -1863,7 +1887,7 @@ export class Sheet {
     }
     if (this.line && c) {
       const last = this.line.pts[this.line.pts.length - 1];
-      t += `     line ${fmt(Math.hypot(c.u - last[0], c.v - last[1]))}   (click the first point or press Return to close, Shift keeps it square: level, plumb or 45°)`;
+      t += `     line ${fmt(Math.hypot(c.u - last[0], c.v - last[1]))}   (click the first point to close it into a shape, Return or double-click to end it as an open line, Shift keeps it square: level, plumb or 45°)`;
     }
     if (d && d.kind === 'bulge') {
       const f = this.st.feature(d.id);
@@ -2055,6 +2079,11 @@ export class Sheet {
         else if (built && built.effect[f.id] === false) cls = 'ds-faded';
         if (f.id === this.hover && !selected.has(f.id)) cls += ' ds-hover';
         if (cls) parts.push(`<path class="ds-feat ${cls}" d="${polys.map((q) => path(view, q, true)).join('')}"/>`);
+        // an open line: its centre line, the path a router bit follows
+        if (f.type === 'path' && parallel(f.view, view)) {
+          const c = centreLine(f).map(([u, v]) => this.featToView(f, view, u, v));
+          if (c.length > 1) parts.push(`<path class="ds-centreline" d="${path(view, c, false)}"/>`);
+        }
       }
       // cutting lines drawn on this view (and the one being dragged out): thick dash-dot, arrows looking the way the section does, letters
       const range = (): [P2, P2] => {

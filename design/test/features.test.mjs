@@ -187,3 +187,17 @@ test('each Bézier flank stays on the true involute (within 0.5% of the module)'
     assert.ok(worst < 0.005 * m, `m${m} z${z} ${pa}°: ${worst.toFixed(5)} mm off`);
   }
 });
+
+import { strokeOutline, centreLine, profile as _profile } from './build/model.mjs';
+test('open line: centre line through its curves, outline its width with round ends', () => {
+  const f = { id: 'p', type: 'path', view: 'top', cu: 0, cv: 0, w: 0, h: 0, r: 0, corner: 0, d0: 0, d1: 0, op: 'add', through: false,
+    pts: [[0, 0], [10, 0]], curves: [[[3, 5], [7, 5]]] };
+  const c = centreLine(f);
+  assert.deepEqual(c[0], [0, 0]); assert.deepEqual(c[c.length - 1], [10, 0]);
+  assert.ok(Math.max(...c.map((q) => q[1])) > 3, 'bows up through the curve');
+  const o = strokeOutline([[0, 0], [10, 0]], 2);
+  const ys = o.map((q) => q[1]), xs = o.map((q) => q[0]);
+  assert.ok(Math.abs(Math.max(...ys) - 1) < 0.01 && Math.abs(Math.min(...ys) + 1) < 0.01);
+  assert.ok(Math.abs(Math.min(...xs) + 1) < 0.01 && Math.abs(Math.max(...xs) - 11) < 0.01, 'round ends reach half the width past the points');
+  assert.ok(_profile({ ...f, curves: undefined, stroke: 2 }).length > 8);
+});

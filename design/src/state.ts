@@ -3,7 +3,7 @@
 import { alignDelta, distributeDeltas, type AlignHow, type DistBy } from './arrange.js';
 import { curveProject } from './curvefit.js';
 import type { Dim, Feature, Project, Vec3, ViewName } from './model.js';
-import { bounds2d, featureCorners, depthExtent, depthRange, farDepth, into, isShape, nearDepth, newId, newProject, rotateFeature, scaleFeature, withGroups, profile, turnFeature, viewTurn, viewFacing, findRef, dot, DEFAULT_FIT, type P2 } from './model.js';
+import { bounds2d, featureCorners, depthExtent, depthRange, farDepth, into, isShape, nearDepth, newId, newProject, rotateFeature, scaleFeature, withGroups, profile, turnFeature, viewTurn, viewFacing, findRef, dot, DEFAULT_FIT, DEFAULT_STROKE, type P2 } from './model.js';
 import { type HoleSpec, defaultHole } from './holes.js';
 import type { BuildResult } from './geometry.js';
 import { VIEWS, axisOf } from './views.js';
@@ -16,6 +16,7 @@ type Listener = (what: 'model' | 'select' | 'built' | 'tool' | 'view') => void;
 const KEY = 'studio.design.project';
 const VIEW_KEY = 'studio.design.viewOpts';
 const HOLE_KEY = 'studio.design.lastHole';
+const STROKE_KEY = 'studio.design.lastStroke';
 const FIT_KEY = 'studio.design.fit';
 const CLIP_KEY = 'studio.design.clip';
 
@@ -55,6 +56,7 @@ export class State {
   farFace = false;                    // the hidden-line tool: new shapes go on the far face, seen through the part
   edges: Vec3[] = [];                 // the edge tool: picked edges (a point on each)
   polygonSides = 6;                   // the polygon tool's last choice
+  lastStroke = DEFAULT_STROKE;          // an open line starts as wide as the last one set
   lastHole: HoleSpec = defaultHole();  // the hole tool starts from the last hole made
   repick: string | null = null;       // the edge tool is re-picking this fillet's edges
   sketchEdit: string | null = null;   // the sketch layer whose pictures can be moved and sized on the sheet
@@ -74,6 +76,7 @@ export class State {
     if (this.p.fit === undefined) this.p.fit = defaultFit();
     // sketch pictures live in the browser's database, not localStorage
     if (usedImages(this.p).size) void getImages().then((im) => { this.p.images = { ...im, ...this.p.images }; this.emit('select'); });
+    try { const w = parseFloat(localStorage.getItem(STROKE_KEY) || ''); if (w > 0) this.lastStroke = w; } catch { /* default */ }
     try { const h = localStorage.getItem(HOLE_KEY); if (h) this.lastHole = { ...this.lastHole, ...JSON.parse(h) }; } catch { /* default */ }
   }
 
@@ -360,6 +363,7 @@ export class State {
     return this.p.features.filter((f) => f.group === g).length === this.sels.length ? g : null;
   }
 
+  rememberStroke(w: number) { this.lastStroke = w; try { localStorage.setItem(STROKE_KEY, String(w)); } catch { /* private mode */ } }
   rememberHole(h: HoleSpec) { this.lastHole = { ...h }; try { localStorage.setItem(HOLE_KEY, JSON.stringify(h)); } catch { /* private mode */ } }
   setTool(t: Tool) { this.tool = t; if (t !== 'edge') { this.edges = []; this.repick = null; } this.emit('tool'); }
 
@@ -480,7 +484,7 @@ export function featureItem(f: Feature, p: Project): Item {
         } else if (f.type === 'circle') {
           const c = a === 0 ? f.cu : f.cv;
           f.r = Math.max(0, fside === 1 ? fv - c : c - fv);
-        } else if (f.type === 'poly' && f.pts) {
+        } else if ((f.type === 'poly' || f.type === 'path') && f.pts) {
           // stretch along this axis, the opposite side staying put
           const c0 = a === 0 ? f.cu : f.cv;
           const sc = (pt: P2): P2 => { const q = [...pt] as P2; q[a] = lo + (c0 + pt[a] - lo0) * k - c0; return q; };
