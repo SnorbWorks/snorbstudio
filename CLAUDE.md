@@ -415,11 +415,21 @@ library and Settings; both can watch the one bridge at once.
   (`bed|` in `snorbcut_places.txt`, default 96 x 48), changed only on the laptop.
 - **Trace outline / Trace targets** (owner, 2026-12-18; bridge 0.7, under
   Start): a dry run like SnorbBurn's. After a confirm, the bit rises to 2 in
-  above the material (never moved down; refused until Z has been zeroed),
+  above the material (never moved down); with no Z zero, Z stays where it is
+  (owner: moving must not need a zero, the confirm asks about the height),
   then fast J2 moves go round the box of the job's feed moves (target plunges
   left out), or to each target with a 1 s stop. SnorbCAM's plan lists targets
   as `#targets|x,y;...` (inches; older bridges skip it). Laptop only, like
   every move; Stop also clears the remaining moves.
+- **Start needs a Z zero** (owner, 2026-12-18; bridge 0.9): refused until Z
+  on plate / Z here has been done since the bridge started (Preview mode
+  excepted). Jogs, Go to, Send to and Trace never need one.
+- **Click or key stops it** (owner, 2026-12-18: out of sight, SB3 never sees
+  its own "click or Space to stop"; bridge 0.9): while the machine moves
+  (running, queued moves or homing, and SB3 is not showing a prompt), the
+  bridge's low-level hooks on the laptop catch a mouse click, Space, Enter or
+  Esc, swallow it and pause SB3 (its space-bar stop) and drop queued moves.
+  Status has `estop` (hooks in place) and `motion`.
 - **Side panel (owner, 2026-12-10):** everything used often stays in view with
   no scrolling: Start / Pause / Resume / Stop in one row, then Send a file,
   Jobs on ShopBot and Library as buttons (the last two open lists over the

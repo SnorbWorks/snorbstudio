@@ -524,7 +524,9 @@ async function trace(what) {
   const where = what === 'outline'
     ? 'then runs fast round the outline of the whole job (X ' + u(b[0]) + ' to ' + u(b[2]) + ', Y ' + u(b[1]) + ' to ' + u(b[3]) + ')'
     : 'then visits each of the ' + st.frame.targets + ' targets fast, stopping a moment at each';
-  if (!await ask('Is the bit at a safe height to move? It rises to ' + TRACE_Z + ' in above the material (if it is lower), ' + where + '. Z stays there. Watch it, and press Stop if anything is in the way.', { ok: 'Trace' })) return;
+  const zeroed = st.zz && st.zz !== 'check';
+  const up = zeroed ? 'It rises to ' + TRACE_Z + ' in above the material (if it is lower), ' : 'Z is not zeroed, so Z stays exactly where it is now: make sure the bit clears the sheet, the clamps and the screws. It ';
+  if (!await ask('Is the bit at a safe height to move? ' + up + where + '. Watch it' + (st.estop ? ': a click, Space, Enter or Esc on this laptop stops it.' : ', and press Pause if anything is in the way.'), { ok: 'Trace' })) return;
   post(API + '/trace?do=' + what + '&clear=' + TRACE_Z + '&dwell=1', '', true);
 }
 $('trace').onclick = () => trace('outline');
@@ -760,11 +762,15 @@ async function tick() {
     const idle = s.sb3 && !active && !s.pending;
     const idle2 = idle && !s.queued && !s.task;
     const fr = s.frame, planBusy = s.plan && ['starting', 'cutting', 'moving', 'waiting'].includes(s.plan.state);
-    $('trace').disabled = !s.local || !idle2 || planBusy || !(fr && fr.box) || !s.zz;
-    $('tracet').hidden = !(fr && fr.targets); $('tracet').disabled = !s.local || !idle2 || planBusy || !(fr && fr.targets) || !s.zz;
-    const why = !(fr && fr.box) ? '' : !s.zz ? 'Trace: zero Z first (Z on plate or Z here), so 2 in is measured from the top of the material.' : !s.local ? 'Trace works on the ShopBot laptop.' : '';
+    $('trace').disabled = !s.local || !idle2 || planBusy || !(fr && fr.box);
+    $('tracet').hidden = !(fr && fr.targets); $('tracet').disabled = !s.local || !idle2 || planBusy || !(fr && fr.targets);
+    const noZ = !s.zz || s.zz === 'check';
+    if (noZ && !s.preview && !active) $('start').disabled = true;
+    $('start').title = noZ && !s.preview ? 'Zero Z first (Z on plate or Z here): a cut needs the top of the material' : '';
+    const why = s.motion && s.estop && s.local ? 'Moving: click anywhere, or press Space, Enter or Esc, to stop it.'
+      : !job || active ? '' : noZ && !s.preview ? 'Start needs a Z zero (Z on plate or Z here). Moves and Trace work without one.' : !s.local && fr && fr.box ? 'Trace works on the ShopBot laptop.' : '';
     $('tracewhy').hidden = !why; $('tracewhy').textContent = why;
-    $('trace').title = !s.zz ? 'Zero Z first, so 2 in is measured from the top of the material' : !(fr && fr.box) ? 'Send or open a G-code job first' : 'A dry run high above the sheet: the bit rises to 2 in above the material, then runs fast round the outline of the whole job, to check it sits on the sheet';
+    $('trace').title = !(fr && fr.box) ? 'Send or open a G-code job first' : 'A fast dry run round the outline of the whole job, to check it sits on the sheet: 2 in above the material once Z is zeroed, otherwise at the height it is now';
     $('ron').classList.toggle('on', !!(s.outputs & 1));
     $('lockstate').hidden = !!s.local; if (!s.local) $('lockstate').textContent = 'Away from the machine: watch, Pause and Stop only.';
     ctlLock();
