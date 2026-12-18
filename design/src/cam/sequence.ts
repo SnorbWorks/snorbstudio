@@ -234,17 +234,21 @@ export function runList(entries: Entry[]): RunItem[] {
 
 function plural(name: string, n: number): string {
   if (n === 1) return name;
-  const many: Record<string, string> = { Hole: 'holes', Pocket: 'pockets', 'On the line': 'line cuts', 'Inside cut': 'inside cuts', 'Cut out': 'cut-outs' };
+  const many: Record<string, string> = { Target: 'targets', Hole: 'holes', Pocket: 'pockets', 'On the line': 'line cuts', 'Inside cut': 'inside cuts', 'Cut out': 'cut-outs' };
   return `${n} ${many[name] || name}`;
 }
 
 /**
  * The whole job as one text for SnorbCut, which runs it stage by stage:
- * "#stage|label" then that stage's G-code; "#step|kind|name|goto|rezero|note".
+ * "#stage|label" then that stage's G-code; "#step|kind|name|goto|rezero|note";
+ * "#targets|x,y;x,y" (inches) when there are hold-down targets.
  */
 export function planText(job: Job, run: RunItem[]): string {
   const clean = (t: string) => String(t ?? '').replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   const L: string[] = ['SNORBPLAN 1', `name: ${clean(job.name)}`];
+  // where the hold-down targets are, in the G-code's inches, for SnorbCut's "Trace targets" (older bridges skip # lines they don't know)
+  const tg = run.flatMap((r) => (r.t === 'stage' ? r.stage.cuts.filter((c) => c.target).map((c) => c.target!) : []));
+  if (tg.length) L.push(`#targets|${tg.map(([x, y]) => `${(x / IN).toFixed(5)},${(y / IN).toFixed(5)}`).join(';')}`);
   for (const r of run) {
     if (r.t === 'stage') { L.push(`#stage|${clean(r.stage.label)}`); L.push(gcode(job, movesFor(job, r.stage.cuts), r.stage.bit).trimEnd()); }
     else L.push(`#step|${r.step.kind}|${clean(r.step.name)}|${clean(r.step.goto)}|${r.step.rezero ? 1 : 0}|${clean(r.step.note)}`);

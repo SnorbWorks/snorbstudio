@@ -136,3 +136,14 @@ test('one layer is still a group in the Cut Order, and a SnorbCAD part with one 
   const out = importCad(forCam(p), 't');
   assert.ok(out.part.contours.length >= 2 && out.part.contours.every((c) => c.cadLayer === 'Top work'), JSON.stringify(out.part.contours.map((c) => c.cadLayer)));
 });
+
+test('the plan sent to SnorbCut lists the targets in inches, for Trace targets', async () => {
+  const { planText, runList } = await import('./build/cam/sequence.mjs');
+  const j = job(), p = planJob(j);
+  const txt = planText(j, runList(sequence(j, p)));
+  const line = txt.split('\n').find((l) => l.startsWith('#targets|'));
+  assert.ok(line, txt.slice(0, 200));
+  const pts = line.slice(9).split(';').map((s) => s.split(',').map(Number));
+  assert.equal(pts.length, 2);
+  assert.ok(pts.some(([x, y]) => Math.abs(x - 30 / IN) < 1e-4 && Math.abs(y - 30 / IN) < 1e-4));
+});

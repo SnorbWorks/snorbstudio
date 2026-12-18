@@ -407,6 +407,13 @@ library and Settings; both can watch the one bridge at once.
   the page): Start, Resume after a pause, moves, zeroing, router on/off.
   Never add a way around that through the Pi or the office copy (both say the
   request was passed on; the office copy sends `X-Forwarded-For`).
+- **Trace outline / Trace targets** (owner, 2026-12-18; bridge 0.7, under
+  Start): a dry run like SnorbBurn's. After a confirm, the bit rises to 2 in
+  above the material (never moved down; refused until Z has been zeroed),
+  then fast J2 moves go round the box of the job's feed moves (target plunges
+  left out), or to each target with a 1 s stop. SnorbCAM's plan lists targets
+  as `#targets|x,y;...` (inches; older bridges skip it). Laptop only, like
+  every move; Stop also clears the remaining moves.
 - **Side panel (owner, 2026-12-10):** everything used often stays in view with
   no scrolling: Start / Pause / Resume / Stop in one row, then Send a file,
   Jobs on ShopBot and Library as buttons (the last two open lists over the
