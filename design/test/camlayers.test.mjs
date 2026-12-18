@@ -98,3 +98,26 @@ test('SnorbCAD layers arrive named on each outline', () => {
   const named = out.part.contours.map((c) => c.cadLayer).filter(Boolean);
   assert.ok(named.includes('Body') && named.includes('Logo'), JSON.stringify(named));
 });
+
+test('automatic order: a layer of pockets goes before the layer that cuts the parts free, whatever the list order', () => {
+  const j = job();
+  // put Engrave (pockets) at the bottom of the list, below the layer with the cut-out
+  const ls = ensureLayers(j);
+  const eng = ls.findIndex((l) => l.name === 'Engrave');
+  ls.push(ls.splice(eng, 1)[0]);
+  const o = order(sequence(j, planJob(j)));
+  assert.ok(o.indexOf('a:e1') < o.indexOf('a:out') && o.indexOf('a:e2') < o.indexOf('a:out'), o.join(' '));
+  assert.ok(o.indexOf('a:win') < o.indexOf('a:out'));
+  assert.equal(o[o.length - 1], 'a:out', 'the cut-out last');
+});
+
+test('the order inside a layer block is kept once rearranged', () => {
+  const j = job();
+  const es = sequence(j, planJob(j));
+  const a = es.findIndex((e) => e.t === 'cut' && e.cut.key === 'a:e1'), b = es.findIndex((e) => e.t === 'cut' && e.cut.key === 'a:e2');
+  const l = [...es]; [l[a], l[b]] = [l[b], l[a]];
+  j.seq = toSeq(l);
+  const o = order(sequence(j, planJob(j)));
+  assert.ok(o.indexOf('a:e2') < o.indexOf('a:e1'), o.join(' '));
+  assert.equal(o.indexOf('a:e1') - o.indexOf('a:e2'), 1, 'still one block');
+});

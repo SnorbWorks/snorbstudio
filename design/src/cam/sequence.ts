@@ -59,8 +59,10 @@ export function autoOrder(job: Job, cuts: Cut[]): Cut[] {
 function layerRanks(job: Job, cuts: Cut[]): (c: Cut) => number {
   const used = new Set(cuts.map((c) => layerOf(job, c.layer).id));
   if (used.size < 2) return () => 0;
+  // setup first; then layers with no cut-outs (engraving, pockets...) before the layers that cut parts free
   const ls = layersOf(job);
-  const rank = new Map(ls.map((l, i) => [l.id, (l.setup ? 0 : ls.length) + i]));
+  const frees = new Set(cuts.filter((c) => groupOf(c) === 'outside').map((c) => layerOf(job, c.layer).id));
+  const rank = new Map(ls.map((l, i) => [l.id, (l.setup ? 0 : frees.has(l.id) ? 2 : 1) * ls.length + i]));
   return (c) => rank.get(layerOf(job, c.layer).id) ?? 0;
 }
 

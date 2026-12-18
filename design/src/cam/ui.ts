@@ -5,6 +5,7 @@ import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed
 import { Plan, byBit, gcode, movesFor, planJob, runTime, passWords } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
 import { Issue, preflight } from './preflight.js';
+import { popup } from '../menu.js';
 import { Entry, GROUP_NAME, STEP_NAME, cutGroups, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
 
 interface Studio { show?: (p: string) => void }
@@ -14,26 +15,26 @@ const DRAFT = 'studio.cam.draft';
 const NS = 'http://www.w3.org/2000/svg';
 
 const html = `
-<div class="ds-tools cm-tools">
-  <input class="ds-name" id="cm-name" title="Job name" spellcheck="false">
-  <div class="ds-seg">
-    <button id="cm-new" title="Start a new job">New</button>
-    <button id="cm-open" title="Open a job from the SnorbCut library">Open…</button>
-    <button id="cm-save" title="Save this job in the SnorbCut library (on the Pi)">Save</button>
+<div class="ds-tools bn-tools cm-tools">
+  <div class="bn-left">
+    <button class="btn sm ghost bn-mbtn" id="cm-mfile" title="New, Open, Close, Save, add SVG / DXF or SnorbCAD parts, Export G-code">File ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="cm-medit" title="Undo, Duplicate, Delete, Select all, Group">Edit ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="cm-minsert" title="Targets, layers, steps in the Cut Order, parts">Insert ▾</button>
+    <button class="btn sm ghost bn-mbtn" id="cm-mview" title="Fit, zoom, toolpaths, units">View ▾</button>
+    <div class="ds-seg">
+      <button id="cm-undo" title="Undo (⌘Z)">Undo</button>
+      <button id="cm-redo" title="Redo (⇧⌘Z)">Redo</button>
+    </div>
   </div>
-  <div class="ds-seg">
-    <button id="cm-add-file" title="Add outlines from an SVG (Illustrator) or DXF file">Add SVG / DXF…</button>
-    <button id="cm-add-cad" title="Add a part drawn in SnorbCAD">Add SnorbCAD part…</button>
+  <input class="ds-name" id="cm-name" title="Job name" spellcheck="false">
+  <div class="bn-right">
+    <div class="ds-seg" title="Units shown">
+      <button data-u="in">in</button><button data-u="mm">mm</button>
+    </div>
+    <button class="btn sm ghost" id="cm-check" title="Look for problems before sending: cuts over a screw target, parts off the sheet, cuts that were skipped">Preflight</button>
+    <button class="btn sm primary" id="cm-send" title="Send the whole job, with its cut order and steps, to SnorbCut on the ShopBot laptop">Send to SnorbCut</button>
   </div>
   <input type="file" id="cm-file" accept=".svg,.dxf,image/svg+xml" multiple hidden>
-  <span class="cm-grow"></span>
-  <div class="ds-seg" title="Units shown">
-    <button data-u="in">in</button><button data-u="mm">mm</button>
-  </div>
-  <label class="cm-show"><input type="checkbox" id="cm-paths" checked> Toolpaths</label>
-  <button class="btn" id="cm-export" title="Save the G-code as files (one per stage) to run in the ShopBot software yourself">Export G-code</button>
-  <button class="btn" id="cm-check" title="Look for problems before sending: cuts over a screw target, parts off the sheet, cuts that were skipped">Preflight</button>
-  <button class="btn primary" id="cm-send" title="Send the whole job, with its cut order and steps, to SnorbCut on the ShopBot laptop">Send to SnorbCut</button>
 </div>
 <div class="ds-body">
   <div class="ds-sheet-wrap cm-wrap">
@@ -76,6 +77,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   type Tab = 'props' | 'layers' | 'order';
   let sideTab: Tab = 'props';
   let tool: 'select' | 'target' = 'select';
+  let showPaths = true;
   let showChecks = false;           // the preflight list is open in the Cut Order
   let nameLayer = '';               // the layer being renamed
   const TK = (t: Target) => `setup:${t.id}`;
@@ -159,7 +161,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     el('circle', { class: 'cm-zero-dot', cx: 0, cy: 0, r: 4 / pxPerMm() }, g);
 
     // toolpaths under the outlines
-    if (($('#cm-paths') as HTMLInputElement).checked && plan) {
+    if (showPaths && plan) {
       const tp = el('g', { class: 'cm-tp' }, g);
       for (const c of plan.cuts) {
         if (c.target || !layerOf(job, c.layer).show) continue;
@@ -406,6 +408,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
     if (mod && e.key.toLowerCase() === 'd' && pl) { e.preventDefault(); duplicate(pl); return; }
+    if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
     if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? doUngroup() : doGroup(); return; }
     if (e.key === 'f') { fit(); draw(); return; }
     if (!mod && (e.key === 't' || e.key === 'v')) { setTool(e.key === 't' ? 'target' : 'select'); return; }
@@ -838,6 +841,17 @@ export function mount(root: HTMLElement, studio: Studio) {
     });
   }
 
+  /** A step, right after the selected cut or group (at the end if nothing is selected). */
+  function addStep(kind: StepKind) {
+    if (!plan || !entries.length) { flash('Nothing to cut yet, so there is no order to add a step to.'); return; }
+    const s = newStep(kind); editStep = s.id;
+    // after the last selected cut; a group counts whole, so the step never lands inside it
+    let at = -1;
+    for (const u of unitsOf(entries)) for (let k = u.start; k < u.start + u.len; k++) { const e = entries[k]; if (e.t === 'cut' && sel.has(e.cut.key)) at = u.start + u.len; }
+    sideTab = 'order';
+    reorder((l) => { if (at < 0) l.push({ t: 'step', step: s }); else l.splice(at, 0, { t: 'step', step: s }); });
+  }
+
   function orderPanel() {
     if (!plan || !entries.length) {
       H('Cut Order');
@@ -854,13 +868,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     for (const [kind, t] of [['pause', '+ Pause'], ['toolchange', '+ Tool change'], ['material', '+ Material change'], ['custom', '+ Other step']] as [StepKind, string][]) {
       const b = document.createElement('button'); b.className = `btn ghost sm cm-add-${kind}`; b.textContent = t;
       b.title = 'Adds the step right after the selected cut or group (at the end of the list if nothing is selected)';
-      b.onclick = () => {
-        const s = newStep(kind); editStep = s.id;
-        // after the last selected cut; a group counts whole, so the step never lands inside it
-        let at = -1;
-        for (const u of unitsOf(entries)) for (let k = u.start; k < u.start + u.len; k++) { const e = entries[k]; if (e.t === 'cut' && sel.has(e.cut.key)) at = u.start + u.len; }
-        reorder((l) => { if (at < 0) l.push({ t: 'step', step: s }); else l.splice(at, 0, { t: 'step', step: s }); });
-      };
+      b.onclick = () => addStep(kind);
       add.appendChild(b);
     }
     panel.appendChild(add);
@@ -992,7 +1000,14 @@ export function mount(root: HTMLElement, studio: Studio) {
             if (h) kids.appendChild(h);
             const r = document.createElement('div'); r.className = `cm-ord-row cm-ord-cut cm-ord-sub cm-g-${e.group}`;
             r.appendChild(cutBody(e, r));
-            tools(r)('✕', layG ? 'Split this cut out of the layer\'s block, to place it on its own' : 'Take this cut out of the group', () => removeFromGroup([e.cut.key]));
+            // the order inside the block: swap with the cut before or after it in this group
+            const mine = inner.map((x, i) => (x.t === 'cut' ? u.start + i : -1)).filter((i) => i >= 0);
+            const at = mine.indexOf(u.start + n);
+            const swap = (to: number) => { if (to < 0 || to >= mine.length) return; const l = [...entries]; const a = mine[at], b = mine[to]; [l[a], l[b]] = [l[b], l[a]]; change(() => { job.seq = toSeq(l); }); };
+            const tr = tools(r);
+            tr('▲', 'Earlier in this block', () => swap(at - 1), at <= 0);
+            tr('▼', 'Later in this block', () => swap(at + 1), at >= mine.length - 1);
+            tr('✕', layG ? 'Split this cut out of the layer\'s block, to place it on its own' : 'Take this cut out of the group', () => removeFromGroup([e.cut.key]));
             kids.appendChild(r);
           } else { const sn = document.createElement('div'); sn.className = 'cm-ord-stage'; sn.textContent = `${e.step.name} (${describeStep(e.step)})`; kids.appendChild(sn); }
         });
@@ -1275,7 +1290,9 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   function refresh(replanToo = true) {
     ($('#cm-name') as HTMLInputElement).value = job.name;
-    root.querySelectorAll<HTMLButtonElement>('[data-u]').forEach((b) => b.classList.toggle('active', b.dataset.u === units));
+    root.querySelectorAll<HTMLButtonElement>('.bn-right [data-u]').forEach((b) => b.classList.toggle('active', b.dataset.u === units));
+    ($('#cm-undo') as HTMLButtonElement).disabled = !undo.length;
+    ($('#cm-redo') as HTMLButtonElement).disabled = !redo.length;
     if (replanToo) { plan = null; replan(); }
     draw();
     render();
@@ -1285,19 +1302,21 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ files
 
   ($('#cm-name') as HTMLInputElement).onchange = (e) => { const v = (e.target as HTMLInputElement).value.trim(); if (v) change(() => { job.name = v; }); };
-  root.querySelectorAll<HTMLButtonElement>('[data-u]').forEach((b) => { b.onclick = () => { units = b.dataset.u as 'in' | 'mm'; job.units = units; saveDraft(); refresh(false); }; });
-  ($('#cm-paths') as HTMLInputElement).onchange = () => draw();
+  const setUnits = (u: 'in' | 'mm') => { units = u; job.units = units; saveDraft(); refresh(false); };
+  root.querySelectorAll<HTMLButtonElement>('.bn-right [data-u]').forEach((b) => { b.onclick = () => setUnits(b.dataset.u as 'in' | 'mm'); });
 
-  $('#cm-new').onclick = () => {
-    if (dirty && job.placed.length && !confirmDiscard()) return;
+  const startBlank = (msg?: string) => {
+    if (dirty && (job.placed.length || job.targets?.length) && !confirmDiscard()) return;
     const bits = job.bits;
     job = newJob(); job.bits = bits; job.units = units;
     undo.length = 0; redo.length = 0; dirty = false; selPlaced = null; sel.clear();
+    showChecks = false; openGroups.clear(); editStep = ''; sideTab = 'props';
     saveDraft(); fit(); refresh();
+    if (msg) flash(msg);
   };
   const confirmDiscard = () => window.confirm('Start over? This job has changes that aren\'t saved on the Pi.');
 
-  $('#cm-add-file').onclick = () => $<HTMLInputElement>('#cm-file').click();
+  const addFile = () => $<HTMLInputElement>('#cm-file').click();
   ($('#cm-file') as HTMLInputElement).onchange = async (e) => {
     const files = [...((e.target as HTMLInputElement).files || [])];
     (e.target as HTMLInputElement).value = '';
@@ -1342,11 +1361,11 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (cadNames.length > 1) notes.push(`Layers: ${cadNames.join(', ')}`);
     flash(notes.length ? notes.join(' · ') : `Added ${name}: the body cuts out, holes and cuts from the top keep their depths.`);
   }
-  $('#cm-add-cad').onclick = () => picker('Add a SnorbCAD part', '/studio-api/designs', 'designs', async (name) => {
+  const addCadPart = () => picker('Add a SnorbCAD part', '/studio-api/designs', 'designs', async (name) => {
     addCad(await (await fetch(`/studio-api/designs/${encodeURIComponent(name)}.json`)).json(), name);
   });
 
-  $('#cm-open').onclick = () => picker('Open a job', API, 'cam', async (name) => {
+  const openJob = () => picker('Open a job', API, 'cam', async (name) => {
     const j = await (await fetch(`${API}/${encodeURIComponent(name)}.json`)).json();
     if (dirty && job.placed.length && !confirmDiscard()) return;
     delete j.plan;
@@ -1368,7 +1387,6 @@ export function mount(root: HTMLElement, studio: Studio) {
       return true;
     } catch (e: any) { if (!quiet) flash(`Couldn't save: ${e.message}`); return false; }
   }
-  $('#cm-save').onclick = () => save();
 
   /** A small list to pick a saved job or part from. */
   async function picker(title: string, url: string, key: string, pick: (name: string) => Promise<void>, deletable = false) {
@@ -1405,7 +1423,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     root.appendChild(back);
   }
 
-  $('#cm-export').onclick = () => {
+  const exportGcode = () => {
     const p = planJob(job);
     if (!p.cuts.length) { flash(p.warnings[0] || 'Nothing to cut yet: click an outline and pick Inside, Outside or Pocket.'); return; }
     const off = job.placed.filter((pl) => { const [x0, y0, x1, y1] = placedBox(partOf(pl), pl); return x0 < -1e-6 || y0 < -1e-6 || x1 > job.sheet.w + 1e-6 || y1 > job.sheet.h + 1e-6; });
@@ -1452,6 +1470,53 @@ export function mount(root: HTMLElement, studio: Studio) {
       (studio as any)?.show?.('cut');
     } catch (e: any) { flash(`Couldn't send it: ${e.message}. Is the ShopBot laptop on, with SnorbCut running?`); }
   };
+
+  // ------------------------------------------------------------ the menus, as in SnorbCAD and SnorbBurn
+
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  const zoomBy = (k: number) => {
+    const cx = view.x + view.w / 2, cy = view.y + view.h / 2;
+    view = { w: view.w / k, h: view.h / k, x: cx - view.w / k / 2, y: cy - view.h / k / 2 };
+    applyView(); draw();
+  };
+  const selectAll = () => {
+    sel = new Set([...job.placed.flatMap((pl) => partOf(pl).contours.map((c) => K(pl.id, c.id))), ...(job.targets || []).map(TK)]);
+    selPlaced = job.placed[0]?.id ?? null; refresh(false);
+  };
+  const deleteSel = () => {
+    const ts = selTargets(), pl = job.placed.find((q) => q.id === selPlaced);
+    if (ts.length) removeTargets(ts); else if (pl) removePlaced(pl);
+  };
+  const addLayer = (setup: boolean) => { sideTab = 'layers'; change((j) => { let k = layersOf(j).filter((x) => !!x.setup === setup).length + 1; while (layersOf(j).some((x) => x.name === `${setup ? 'Setup' : 'Layer'} ${k}`)) k++; layerNamed(j, setup ? (layersOf(j).some((x) => x.setup) ? `Setup ${k}` : 'Setup') : `Layer ${k}`, setup); }); };
+  $('#cm-mfile').onclick = () => popup(root, $('#cm-mfile'), [
+    ['New job', '', () => startBlank()], ['Open…', 'from the SnorbCut library', openJob], ['Close', '', () => startBlank('Closed. Here is a blank sheet.')], null,
+    ['Save', `${mod}S`, () => { save(); }], null,
+    ['Add SVG / DXF…', 'Illustrator, Inkscape, CAD', addFile], ['Add SnorbCAD part…', '', addCadPart], null,
+    ['Export G-code', 'one file per stage', exportGcode],
+  ]);
+  $('#cm-medit').onclick = () => {
+    const pl = job.placed.find((q) => q.id === selPlaced), none = !pl && !selTargets().length;
+    popup(root, $('#cm-medit'), [
+      ['Undo', `${mod}Z`, doUndo, !undo.length], ['Redo', `⇧${mod}Z`, doRedo, !redo.length], null,
+      ['Duplicate part', `${mod}D`, () => pl && duplicate(pl), !pl],
+      ['Delete', '⌫', deleteSel, none], null,
+      ['Select all', `${mod}A`, selectAll, !job.placed.length && !job.targets?.length], null,
+      ['Group', `${mod}G`, doGroup, !picked().length], ['Split group', `⇧${mod}G`, () => doUngroup(), !selGroups().length],
+    ]);
+  };
+  $('#cm-minsert').onclick = () => popup(root, $('#cm-minsert'), [
+    ['Target', 'T', () => setTool('target')], null,
+    ['Layer', '', () => addLayer(false)], ['Setup layer', '', () => addLayer(true)], null,
+    ['Pause', 'in the Cut Order', () => addStep('pause')], ['Tool change', '', () => addStep('toolchange')], ['Material change', '', () => addStep('material')], ['Other step', '', () => addStep('custom')], null,
+    ['SVG / DXF…', '', addFile], ['SnorbCAD part…', '', addCadPart],
+  ]);
+  $('#cm-mview').onclick = () => popup(root, $('#cm-mview'), [
+    ['Fit the sheet', 'F', () => { fit(); draw(); }], ['Zoom in', '', () => zoomBy(1.5)], ['Zoom out', '', () => zoomBy(1 / 1.5)], null,
+    [showPaths ? 'Hide toolpaths' : 'Show toolpaths', '', () => { showPaths = !showPaths; draw(); }], null,
+    [units === 'in' ? '✓ Inches' : 'Inches', '', () => setUnits('in')], [units === 'mm' ? '✓ Millimetres' : 'Millimetres', '', () => setUnits('mm')],
+  ]);
+  $('#cm-undo').onclick = doUndo;
+  $('#cm-redo').onclick = doRedo;
 
   // ------------------------------------------------------------ start
 

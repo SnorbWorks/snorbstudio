@@ -356,6 +356,13 @@ or part is off the sheet, or a cut was skipped; warnings (target inside a part,
 cut into the spoilboard, cut-free order, a layer switched off) can be sent.
 Steps and setup show as smaller indented cards, one colour each (pause amber,
 tool change blue, material green, other coral, setup cyan).
+Inside a block the cuts keep their own order (▲▼ on each, stored in
+`job.seq`). The automatic order puts layers with no cut-outs before layers
+that cut parts free, whatever the list order.
+**Bar like SnorbCAD / SnorbBurn** (owner, 2026-12-18): File (New job, Open,
+Close = a blank sheet, Save, Add SVG / DXF, Add SnorbCAD part, Export G-code),
+Edit, Insert (Target, layers, steps, parts), View (fit, zoom, toolpaths,
+units), Undo/Redo; the job name centred; units, Preflight, Send on the right.
 
 **Send to SnorbCut** posts the whole job as one text to `/cut-api/plan`
 (`planText`: `SNORBPLAN 1`, then `#stage|label` + that stage's G-code and
