@@ -1,8 +1,8 @@
 // Screw holes: sizes for the common printed-part screws, and what each kind
 // of hole needs (clearance, tapped, heat-set insert, counterbore,
-// countersink, nut trap). All mm. Nothing here touches the DOM or OpenCASCADE.
+// countersink, nut trap, and a drilled hole for the CNC). All mm. Nothing here touches the DOM or OpenCASCADE.
 
-export type HoleKind = 'clear' | 'tap' | 'insert' | 'cbore' | 'csk' | 'nut' | 'shaft';
+export type HoleKind = 'clear' | 'tap' | 'insert' | 'cbore' | 'csk' | 'nut' | 'shaft' | 'drill';
 export type HoleFit = 'close' | 'normal' | 'loose';
 
 export interface HoleSpec {
@@ -32,6 +32,27 @@ export const SHAFTS: Record<string, Shaft> = {
 };
 export const SHAFT_ORDER = ['s3d', 's5d', 's5dd', 's6d', 's635d', 's8d'];
 
+/**
+ * Drill: a hole the CNC makes by plunging the bit straight down, so the hole
+ * is the bit's own size (no printer fit). Common bit sizes; SnorbCAM picks
+ * the bit of that size from the job's bits.
+ */
+export interface Drill { label: string; d: number }
+export const DRILLS: Record<string, Drill> = {
+  d1_16: { label: '1/16"', d: 1.5875 }, d3_32: { label: '3/32"', d: 2.38125 }, d1_8: { label: '1/8"', d: 3.175 },
+  d5_32: { label: '5/32"', d: 3.96875 }, d3_16: { label: '3/16"', d: 4.7625 }, d7_32: { label: '7/32"', d: 5.55625 },
+  d1_4: { label: '1/4"', d: 6.35 }, d5_16: { label: '5/16"', d: 7.9375 }, d3_8: { label: '3/8"', d: 9.525 },
+  d7_16: { label: '7/16"', d: 11.1125 }, d1_2: { label: '1/2"', d: 12.7 },
+  dm3: { label: '3 mm', d: 3 }, dm4: { label: '4 mm', d: 4 }, dm5: { label: '5 mm', d: 5 }, dm6: { label: '6 mm', d: 6 },
+  dm8: { label: '8 mm', d: 8 }, dm10: { label: '10 mm', d: 10 }, dm12: { label: '12 mm', d: 12 },
+};
+export const DRILL_ORDER = ['d1_16', 'd3_32', 'd1_8', 'd5_32', 'd3_16', 'd7_32', 'd1_4', 'd5_16', 'd3_8', 'd7_16', 'd1_2', 'dm3', 'dm4', 'dm5', 'dm6', 'dm8', 'dm10', 'dm12'];
+
+/** The size key in `order` (of `table`) nearest a diameter. */
+export function nearestSize<T extends { d: number }>(table: Record<string, T>, order: string[], d: number): string {
+  return order.reduce((a, c) => (Math.abs(table[c].d - d) < Math.abs(table[a].d - d) ? c : a), order[0]);
+}
+
 export interface Screw {
   label: string;
   d: number;                         // nominal major Ø
@@ -60,7 +81,7 @@ export const SCREWS: Record<string, Screw> = {
 export const SCREW_ORDER = ['M2', 'M2_5', 'M3', 'M4', 'M5', 'M6', 'n4', 'n6', 'n8', 'q20'];
 
 export const KIND_LABEL: Record<HoleKind, string> = {
-  clear: 'Clearance', tap: 'Tapped', insert: 'Heat-set insert', cbore: 'Counterbore', csk: 'Countersink', nut: 'Nut trap', shaft: 'D shaft',
+  clear: 'Clearance', tap: 'Tapped', insert: 'Heat-set insert', cbore: 'Counterbore', csk: 'Countersink', nut: 'Nut trap', shaft: 'D shaft', drill: 'Drill',
 };
 
 /** A hole spec with every size worked out from the screw table (custom keeps its own Ø). */
@@ -73,6 +94,13 @@ export function holeFromTable(size: string, kind: HoleKind, fit: HoleFit = 'norm
     const af = sh ? sh.af : keep?.flatAF && keep.flatAF < d ? keep.flatAF : +(d * 0.9).toFixed(2);
     return { size: sh ? size : 'custom', kind, fit, d, headD: keep?.headD ?? d * 1.8, headDepth: keep?.headDepth ?? d,
       nutAF: keep?.nutAF ?? d * 1.7, nutDepth: keep?.nutDepth ?? d * 0.8, nutRot: keep?.nutRot ?? 0, insertLen: keep?.insertLen ?? d * 1.6, flats, flatAF: af };
+  }
+  if (kind === 'drill') {
+    // a drill: the bit's size (a preset, or what it was)
+    const dr = DRILLS[size];
+    const d = dr ? dr.d : keep?.d ?? 6.35;
+    return { size: dr ? size : 'custom', kind, fit, d, headD: keep?.headD ?? d * 1.8, headDepth: keep?.headDepth ?? d,
+      nutAF: keep?.nutAF ?? d * 1.7, nutDepth: keep?.nutDepth ?? d * 0.8, nutRot: keep?.nutRot ?? 0, insertLen: keep?.insertLen ?? d * 1.6 };
   }
   const s = SCREWS[size];
   const fi = fit === 'close' ? 0 : fit === 'loose' ? 2 : 1;
@@ -103,6 +131,7 @@ export function holeOuterD(h: HoleSpec, fit = 0): number {
 /** A short name: "M3 clearance", "M3 heat-set insert". */
 export function holeLabel(h: HoleSpec): string {
   if (h.kind === 'shaft') return `Ø${+h.d.toFixed(2)} ${h.flats === 2 ? 'double D' : 'D'} shaft`;
+  if (h.kind === 'drill') return `${DRILLS[h.size]?.label ?? `Ø${+h.d.toFixed(2)}`} drill`;
   const size = SCREWS[h.size]?.label ?? `Ø${+h.d.toFixed(2)}`;
   return `${size} ${KIND_LABEL[h.kind].toLowerCase()}`;
 }

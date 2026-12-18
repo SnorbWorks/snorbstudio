@@ -4,6 +4,7 @@
 import { Contour, P2, Part, camId, guessOps, newOp, signedArea } from './job.js';
 import { Feature, Project, applyOps, bodyOutline, depthRange, fitOf, instances, isShape, profile } from '../model.js';
 import { VIEWS } from '../views.js';
+import { holeLabel } from '../holes.js';
 
 const TOL = 0.02;
 
@@ -500,6 +501,14 @@ export function importCad(p: Project, name = p.name): { part: Part; notes: strin
         start = cutTop - hd;
         if (h.kind === 'csk') notes.push(`${nameOf(f)}: the countersink is cut as a flat counterbore — use a V-bit for a true cone`);
       }
+      if (f.type === 'hole' && f.hole?.kind === 'drill') {
+        // drilled: the bit plunges at the centre; the outline is the bit's size, for show
+        const c = applyOps(top.toWorld(f.cu, f.cv, 0), ops);
+        const op = newOp('drill', start - cutBot);
+        op.z0 = start - zTop;
+        contours.push({ id: camId('k'), pts: circle(c, f.hole.d / 2), closed: true, op, note: nameOf(f) });
+        continue;
+      }
       if (f.type === 'hole' && f.hole?.kind === 'nut') notes.push(`${nameOf(f)}: the nut trap is on the bottom — not cut`);
       if (f.view === 'bottom') pts = [...pts].reverse();
       push(pts, through ? 'inside' : 'pocket', start - zTop, start - cutBot, nameOf(f));
@@ -527,6 +536,7 @@ function circleUV(cu: number, cv: number, r: number): P2[] {
 function circle(c: [number, number, number], r: number): P2[] { return circleUV(c[0], c[1], r); }
 
 function nameOf(f: Feature): string {
+  if (f.type === 'hole' && f.hole?.kind === 'drill') return holeLabel(f.hole);
   if (f.type === 'hole' && f.hole) return `${f.hole.size.replace('_', '.')} hole`;
   return ({ rect: 'Rectangle', circle: 'Circle', polygon: 'Polygon', poly: 'Outline', gear: 'Gear', text: 'Text', slot: 'Slot' } as Record<string, string>)[f.type] || f.type;
 }

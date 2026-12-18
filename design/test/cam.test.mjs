@@ -221,3 +221,56 @@ test('SnorbCAD part: body cut out, through holes, a blind pocket, a counterbore'
   close(bore.op.z0, -3.2, 1e-9); close(bore.op.depth, 18 - 3.2, 1e-9);
   assert.ok(notes.some((n) => /front/.test(n)));
 });
+
+test('SnorbCAD drill hole: imported as a drill at its centre, no printer fit', () => {
+  const p = newProject();
+  p.stock = { min: [0, 0, 0], max: [100, 60, 18] };
+  p.fit = 0.3;
+  const h = holeFromTable('d1_4', 'drill');
+  close(h.d, 6.35, 1e-9);
+  p.features = [{ id: 'd', type: 'hole', view: 'top', cu: 30, cv: 20, w: 0, h: 0, r: h.d / 2, corner: 0, d0: 18, d1: 18, op: 'cut', through: true, hole: h }];
+  const { part } = importCad(p);
+  const dr = part.contours.find((c) => c.op.kind === 'drill');
+  assert.ok(dr, 'a drill contour');
+  close(dr.op.depth, 18, 1e-9);
+  const xs = dr.pts.map((q) => q[0]);
+  close(Math.max(...xs) - Math.min(...xs), 6.35, 0.01, 'no printer fit added');
+  assert.match(dr.note, /1\/4" drill/);
+});
+
+test('drill: pecks straight down at the centre, back up between pecks', () => {
+  const j = job1([]);
+  const c = [];
+  for (let i = 0; i < 64; i++) c.push([20 + 3.175 * Math.cos((i / 64) * 2 * Math.PI), 20 + 3.175 * Math.sin((i / 64) * 2 * Math.PI)]);
+  const op = newOp('drill', 0.75 * IN);
+  j.parts[0].contours = [k(c, op)];
+  const plan = planJob(j);
+  assert.equal(plan.cuts.length, 1);
+  assert.deepEqual(plan.warnings, [], 'the 1/4" bit matches the hole');
+  const mv = movesFor(j, plan.cuts);
+  // never moves sideways below the top
+  for (const m of mv) if (m.z < 0) { close(m.x, mv.find((q) => q.z < 0).x, 1e-9); close(m.y, mv.find((q) => q.z < 0).y, 1e-9); }
+  const bottoms = mv.filter((m) => m.kind === 'plunge').map((m) => m.z);
+  assert.equal(bottoms.length, 4, '0.75" in 0.2" pecks');
+  close(bottoms[3], -0.75 * IN, 1e-9);
+  // after every peck it lifts out to the safe height
+  const ups = mv.filter((m, i) => i && mv[i - 1].kind === 'plunge');
+  ups.forEach((m) => { assert.equal(m.kind, 'rapid'); close(m.z, j.safeZ, 1e-9); });
+  // a later peck comes back down quickly to just above the last one's bottom
+  const fast = mv.filter((m, i) => m.kind === 'rapid' && m.z < 0 && i && mv[i - 1].z > m.z);
+  assert.equal(fast.length, 3);
+  close(fast[0].z, bottoms[0] + 0.5, 1e-9);
+  // G-code: the plunges go at the bit's plunge feed
+  const g = gcode(j, mv, plan.cuts[0].bit);
+  const feeds = g.split('\n').filter((l) => /^G1 .*Z-/.test(l)).map((l) => +l.match(/F([\d.]+)/)[1]);
+  assert.equal(feeds.length, 4);
+  feeds.forEach((f) => close(f, plan.cuts[0].bit.plunge / IN, 0.1));
+});
+
+test('drill: a bit that is not the hole size is warned about', () => {
+  const j = job1([]);
+  const c = square(0, 0, 10);
+  j.parts[0].contours = [k(c, newOp('drill', 5))];
+  const plan = planJob(j);
+  assert.ok(plan.warnings.some((w) => /drilled with/.test(w)));
+});

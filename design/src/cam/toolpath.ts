@@ -5,7 +5,7 @@
 // tabs lift the bit over a strip of the outline on the deepest passes, and
 // each pass ramps in along the path instead of plunging straight down.
 import ClipperLib from 'clipper-lib';
-import { Bit, Contour, Job, Op, P2, bitOf, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
+import { Bit, Contour, Job, Op, P2, bitOf, drillSpot, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
 
 const S = 1000; // clipper works in integers: µm
 
@@ -135,6 +135,13 @@ function makeCut(job: Job, key: string, label: string, c: Contour, pts: P2[], is
   const climb = op.dir === 'climb';
   let tracks: Track[] = [];
   let outer = false;
+
+  if (op.kind === 'drill') {
+    // straight down at the centre: the hole is the bit's size
+    const { c: at, d } = drillSpot(pts);
+    if (Math.abs(bit.dia - d) > 0.1) warnings.push(`${label}: drilled with the ${bit.name} (Ø${fmtSize(job, bit.dia)}), but the hole is Ø${fmtSize(job, d)} — pick a bit that size, or cut it as an inside cut`);
+    return { key, label, bit, op, outer, levels, tabZ: op.z0, tracks: [{ pts: [at], closed: false, tabs: [] }], linkAtDepth: [false] };
+  }
 
   if (op.kind === 'on' || !c.closed) {
     const p = c.closed ? (climb ? ccw(pts) : cw(pts)) : pts;
@@ -314,6 +321,10 @@ function orderCuts(cuts: Cut[]): Cut[] {
 
 // ------------------------------------------------------------ moves
 
+/** Drilling: how far above the last peck's bottom the bit stops its quick trip back down (mm). */
+const PECK_CLEAR = 0.5;
+const fmtSize = (job: Job, mm: number) => (job.units === 'in' ? `${+(mm / 25.4).toFixed(4)}"` : `${+mm.toFixed(2)} mm`);
+
 /**
  * The bit's moves for a list of cuts with one bit. order 'path' cuts each
  * outline to full depth before the next; 'depth' takes every outline down
@@ -331,7 +342,23 @@ export function movesFor(job: Job, cuts: Cut[]): Move[] {
   // the tracks as they now start (a closed loop carries on from where its last pass ended)
   const live = new Map<Cut, Track[]>();
 
+  // drilling, one peck: down to this level, then straight back up to clear the chips
+  const peck = (c: Cut, li: number) => {
+    const zl = c.levels[li], zPrev = li ? c.levels[li - 1] : c.op.z0;
+    const [x, y] = c.tracks[0].pts[0];
+    if (Math.hypot(x - at.x, y - at.y) > 1e-6) {
+      if (at.z < safe) go({ ...at, z: safe, kind: 'rapid' });
+      go({ x, y, z: at.z, kind: 'rapid' });
+    }
+    // quickly back down the part already drilled, stopping just short of its bottom
+    const near = Math.min(safe, zPrev + PECK_CLEAR);
+    if (li > 0 && at.z > near + 1e-6) go({ x, y, z: near, kind: 'rapid' });
+    go({ x, y, z: zl, kind: 'plunge' });
+    go({ x, y, z: Math.max(safe, at.z), kind: 'rapid' });
+  };
+
   const level = (c: Cut, li: number) => {
+    if (c.op.kind === 'drill') { peck(c, li); return; }
     const zl = c.levels[li], zPrev = li ? c.levels[li - 1] : c.op.z0;
     const tracks = live.get(c) || c.tracks.map((t) => ({ ...t }));
     live.set(c, tracks);

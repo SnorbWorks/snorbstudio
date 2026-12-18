@@ -6,7 +6,8 @@
 
 export type P2 = [number, number];
 
-export type OpKind = 'none' | 'on' | 'inside' | 'outside' | 'pocket';
+/** drill: the bit plunges straight down at the outline's centre, in pecks (the hole is the bit's size). */
+export type OpKind = 'none' | 'on' | 'inside' | 'outside' | 'pocket' | 'drill';
 export type Fill = 'offset' | 'horizontal' | 'vertical';
 
 export interface Op {
@@ -114,6 +115,19 @@ export function newOp(kind: OpKind, depth: number): Op {
 
 let seq = 0;
 export const camId = (p = 'c') => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/** A round outline's centre and diameter (its box's middle and width), for drilling. */
+export function drillSpot(pts: P2[]): { c: P2; d: number } {
+  const [x0, y0, x1, y1] = bbox([pts]);
+  return { c: [(x0 + x1) / 2, (y0 + y1) / 2], d: Math.max(x1 - x0, y1 - y0) };
+}
+
+/** The job's bit closest to a size, if one is within tol (mm). */
+export function bitOfSize(job: Job, d: number, tol = 0.1): Bit | null {
+  let best: Bit | null = null;
+  for (const b of job.bits) if (b.type !== 'vbit' && b.type !== 'surfacing' && Math.abs(b.dia - d) <= tol && (!best || Math.abs(b.dia - d) < Math.abs(best.dia - d))) best = b;
+  return best;
+}
 
 export function bitOf(job: Job, op: Op): Bit {
   return job.bits.find((b) => b.id === (op.bit || job.bit)) || job.bits[0];

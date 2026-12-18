@@ -199,12 +199,14 @@
 .cm-k.cm-on { stroke: #2e9d57; }
 .cm-k.cm-inside { stroke: #e0662a; }
 .cm-k.cm-outside { stroke: #2f6fe0; }
+.cm-k.cm-drill { stroke: #2a8fb0; }
 .cm-k.cm-pocket { stroke: #8e3fae; fill: rgba(142,63,174,0.08); }
 .cm-k.on { stroke-width: 3; filter: drop-shadow(0 0 2px rgba(176,74,165,.7)); }
 .cm-box { fill: rgba(176,74,165,0.05); stroke: #b04aa5; stroke-width: 1; stroke-dasharray: 5 4; }
 .cm-tp path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; opacity: .22; pointer-events: none; }
 .cm-tp .cm-inside { stroke: #e0662a; }
 .cm-tp .cm-outside { stroke: #2f6fe0; }
+.cm-tp .cm-drill { fill: #2a8fb0; stroke: none; opacity: .35; pointer-events: none; }
 .cm-tp .cm-pocket { stroke: #8e3fae; }
 .cm-tp .cm-on { stroke: #2e9d57; }
 .cm-tab { fill: #fff; stroke: #333; stroke-width: 1.2; }

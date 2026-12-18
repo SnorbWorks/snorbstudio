@@ -23,6 +23,7 @@ export function newStep(kind: StepKind, name?: string): Step {
 export function groupOf(c: Cut): Group {
   if (c.outer || c.op.kind === 'outside') return 'outside';
   if (c.op.kind === 'on') return 'line';
+  if (c.op.kind === 'drill') return 'hole';
   const [x0, y0, x1, y1] = bbox(c.tracks.map((t) => t.pts));
   const size = Math.max(x1 - x0, y1 - y0) + c.bit.dia;
   if (c.tracks.every((t) => t.closed) && size <= 1 * IN + 1e-6) return 'hole';

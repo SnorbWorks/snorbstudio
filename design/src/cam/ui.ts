@@ -1,7 +1,7 @@
 // SnorbCAM: the tab. A sheet of material with parts laid on it; click an
 // outline to say how it's cut; the bit's paths show on the sheet as you go;
 // Export writes the ShopBot G-code (one file per bit).
-import { Bit, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, autoTabs, bitOf, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
+import { Bit, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
 import { Plan, byBit, gcode, movesFor, planJob, runTime } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
 import { Entry, GROUP_NAME, STEP_NAME, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
@@ -147,6 +147,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (($('#cm-paths') as HTMLInputElement).checked && plan) {
       const tp = el('g', { class: 'cm-tp' }, g);
       for (const c of plan.cuts) {
+        if (c.op.kind === 'drill') { const [x, y] = c.tracks[0].pts[0]; el('circle', { cx: x, cy: y, r: c.bit.dia / 2, class: `cm-cut cm-drill${hot.has(c.key) ? ' hot' : ''}` }, tp); continue; }
         for (const t of c.tracks) el('path', { d: d(t.pts, t.closed), 'stroke-width': c.bit.dia, class: `cm-cut cm-${c.op.kind}${hot.has(c.key) ? ' hot' : ''}` }, tp);
       }
     }
@@ -613,15 +614,21 @@ export function mount(root: HTMLElement, studio: Studio) {
     const anyOpen = ks.some((k) => !k.closed);
     const kinds: [OpKind, string, string][] = anyOpen
       ? [['none', 'Off', 'Not cut'], ['on', 'On line', 'The bit runs along the line']]
-      : [['none', 'Off', 'Not cut'], ['on', 'On', 'The bit runs on the line'], ['inside', 'Inside', 'Cut a hole: the bit stays inside the line'], ['outside', 'Outside', 'Cut the part out: the bit stays outside the line'], ['pocket', 'Pocket', 'Clear everything inside the line, to a depth']];
+      : [['none', 'Off', 'Not cut'], ['on', 'On', 'The bit runs on the line'], ['inside', 'Inside', 'Cut a hole: the bit stays inside the line'], ['outside', 'Outside', 'Cut the part out: the bit stays outside the line'], ['pocket', 'Pocket', 'Clear everything inside the line, to a depth'], ['drill', 'Drill', 'Plunge straight down at the centre, in pecks: the hole is the bit\'s size']];
     seg('Cut', kinds, kind, (v) => all((o, k) => {
       o.kind = v;
       if (v === 'outside' && !o.tabs.length) o.tabs = autoTabs(k.pts, 4);
       if (v !== 'outside' && v !== 'inside' && v !== 'on') o.tabs = [];
       if (v === 'pocket' && o.depth >= job.sheet.t - 1e-6) o.depth = Math.min(job.sheet.t / 2, 0.25 * IN);
       if (v !== 'none' && o.depth <= 0) o.depth = job.sheet.t;
+      if (v === 'drill') { const b = bitOfSize(job, drillSpot(k.pts).d); if (b) o.bit = b.id === job.bit ? undefined : b.id; }
     }));
     if (kind === 'none') { note('Click Inside / Outside / Pocket to cut this outline.'); return; }
+    if (kind === 'drill') {
+      const ds = ks.map((k) => drillSpot(k.pts).d), bd = bitOf(job, ops[0]).dia;
+      note(ds.every((x) => Math.abs(x - bd) <= 0.1) ? 'The bit plunges straight down at the centre, lifting out between pecks to clear chips.'
+        : `The hole is drawn Ø${fmt(ds[0])} ${units} but the bit is Ø${fmt(bd)} ${units}: pick a bit that size (or add one under Bits), or cut it Inside.`, Math.abs(ds[0] - bd) <= 0.1 ? 'ds-note' : 'ds-note ds-err');
+    }
     field('Depth', num(ops.map((o) => o.depth), L), units, (v) => all((o) => { o.depth = fromL(v); }), { min: 0, title: 'How deep the cut goes, from where it starts' });
     const thru = ops.every((o) => o.z0 - o.depth <= -job.sheet.t + 1e-6);
     const row = document.createElement('div'); row.className = 'cm-quick';
@@ -638,12 +645,13 @@ export function mount(root: HTMLElement, studio: Studio) {
       seg('Clear by', [['offset', 'Rings', 'Rings in from the edge, innermost first'], ['horizontal', 'Rows ↔', 'Back and forth along X'], ['vertical', 'Rows ↕', 'Back and forth along Y']], same(ops.map((o) => o.fill)), (v) => all((o) => { o.fill = v; }));
     }
 
-    H('Passes');
+    H(kind === 'drill' ? 'Pecks' : 'Passes');
     field('First pass', num(ops.map((o) => o.first ?? bitOf(job, o).pass), L), units, (v) => all((o) => { o.first = fromL(v); }), { min: 0.001, title: 'How deep the first pass goes (a light first pass keeps a compression bit\'s top edge clean)' });
     field('Then each', num(ops.map((o) => bitOf(job, o).pass), L), units, (v) => all((o) => { const bb = bitOf(job, o); bb.pass = fromL(v); }), { min: 0.001, title: `Depth per pass for the ${b.name} (changes the bit)` });
     field('Finishing pass', num(ops.map((o) => o.finish ?? 0), L), units, (v) => all((o) => { o.finish = fromL(v); }), { min: 0, title: 'A last, light pass at full depth for a clean bottom edge (0 = none)' });
     const levels = ops.length === 1 ? passCount(ops[0]) : null;
     if (levels) note(levels);
+    if (kind === 'drill') return;   // no ramp, direction or tabs: it only goes up and down
     field('Ramp in', num(ops.map((o) => o.ramp)), '°', (v) => all((o) => { o.ramp = Math.max(0, Math.min(90, v)); }), { min: 0, title: 'The bit slides down into the cut at this angle along the path (0 = straight down)' });
     seg('Direction', [['climb', 'Climb', 'Best finish with a compression bit'], ['conventional', 'Conventional', 'Gentler on the bit in hard material']], same(ops.map((o) => o.dir)), (v) => all((o) => { o.dir = v; }));
 
@@ -1085,6 +1093,12 @@ export function mount(root: HTMLElement, studio: Studio) {
     const T = p.stock?.off ? null : p.stock.max[2] - p.stock.min[2];
     for (const c of part.contours) {
       if (T !== null && c.op.kind !== 'pocket' && c.op.z0 - c.op.depth <= -T + 1e-6) c.op.depth = job.sheet.t + 0.01 * IN + c.op.z0;
+      // a drilled hole: the job's bit of that size
+      if (c.op.kind === 'drill') {
+        const d = drillSpot(c.pts).d, b = bitOfSize(job, d);
+        if (b) { if (b.id !== job.bit) c.op.bit = b.id; }
+        else if (!notes.some((n) => n.includes(`Ø${fmt(d)}`))) notes.push(`${c.note}: no Ø${fmt(d)} ${units} bit in the job's bits — add one, or it drills with the ${bitOf(job, c.op).name}`);
+      }
     }
     if (T !== null && Math.abs(T - job.sheet.t) > 0.3) notes.unshift(`The part is ${fmt(T)} ${units} thick, the sheet ${fmt(job.sheet.t)} ${units}: pockets keep their depths, through cuts go through the sheet`);
     place(part);

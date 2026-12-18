@@ -227,7 +227,7 @@ export const DEFAULT_FIT = 0.2;
 
 /** Does this feature take the part's printer fit? Holes and cut slots do unless told not to; other cuts only when asked. */
 export function takesFit(f: Feature): boolean {
-  if (f.type === 'hole') return f.fit !== false;
+  if (f.type === 'hole') return f.hole?.kind !== 'drill' && f.fit !== false;   // a drilled hole is the bit's size
   if (f.op !== 'cut') return false;
   if (f.fit !== undefined) return f.fit;
   return f.type === 'slot';

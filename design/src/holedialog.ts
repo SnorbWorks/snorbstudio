@@ -1,7 +1,7 @@
 // The hole box: which screw, what kind of hole, how tight, how deep, with a
 // cut-away drawing of the hole so the kind is obvious at a glance.
 
-import { type HoleSpec, type HoleKind, type HoleFit, SCREWS, SCREW_ORDER, SHAFTS, SHAFT_ORDER, KIND_LABEL, holeFromTable, shaftPoints } from './holes.js';
+import { type HoleSpec, type HoleKind, type HoleFit, SCREWS, SCREW_ORDER, SHAFTS, SHAFT_ORDER, DRILLS, DRILL_ORDER, nearestSize, KIND_LABEL, holeFromTable, shaftPoints } from './holes.js';
 
 export interface HoleDialogOpts {
   hole: HoleSpec;
@@ -16,7 +16,7 @@ export interface HoleDialogOpts {
   cancel(): void;
 }
 
-const KINDS: HoleKind[] = ['clear', 'tap', 'insert', 'cbore', 'csk', 'nut', 'shaft'];
+const KINDS: HoleKind[] = ['clear', 'tap', 'insert', 'cbore', 'csk', 'nut', 'shaft', 'drill'];
 const KIND_HINT: Record<HoleKind, string> = {
   clear: 'The screw passes through freely.',
   tap: 'Smaller than the screw: it cuts its own thread in the plastic.',
@@ -25,6 +25,7 @@ const KIND_HINT: Record<HoleKind, string> = {
   csk: 'A flat-head (90°) screw sinks in flush.',
   nut: 'A hex pocket on the far end holds a nut.',
   shaft: 'Round with a flat side (or two) for a motor or knob shaft, so it can’t spin.',
+  drill: 'For the CNC: the bit plunges straight down, so the hole is the bit’s size. No printer fit.',
 };
 
 export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
@@ -105,14 +106,16 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     kids.push(title);
 
     // screw size (or shaft): a dropdown of the table plus Custom
-    const shaft = h.kind === 'shaft';
+    const shaft = h.kind === 'shaft', drill = h.kind === 'drill';
     const sel = document.createElement('select');
-    sel.innerHTML = shaft
+    sel.innerHTML = drill
+      ? DRILL_ORDER.map((k) => `<option value="${k}">${DRILLS[k].label}</option>`).join('') + '<option value="custom">Custom size</option>'
+      : shaft
       ? SHAFT_ORDER.map((k) => `<option value="${k}">${SHAFTS[k].label}</option>`).join('') + '<option value="custom">Custom size</option>'
       : SCREW_ORDER.map((k) => `<option value="${k}">${SCREWS[k].label}${k.startsWith('n') || k === 'q20' ? '' : ' metric'}</option>`).join('') + '<option value="custom">Custom size</option>';
-    sel.value = (shaft ? SHAFTS[h.size] : SCREWS[h.size]) ? h.size : 'custom';
+    sel.value = (drill ? DRILLS[h.size] : shaft ? SHAFTS[h.size] : SCREWS[h.size]) ? h.size : 'custom';
     sel.onchange = () => { retable(sel.value, h.kind, h.fit); render(); };
-    kids.push(field(shaft ? 'Shaft' : 'Screw', sel));
+    kids.push(field(drill ? 'Bit' : shaft ? 'Shaft' : 'Screw', sel));
 
     // the kind, as picture buttons
     const kinds = document.createElement('div');
@@ -125,9 +128,13 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
       b.innerHTML = `${kindIcon(k)}<span>${KIND_LABEL[k]}</span>`;
       // to or from a shaft: start from a matching size (a shaft about the screw's size, a screw near the shaft's)
       b.onclick = () => {
+        // to or from a drill: the bit nearest the hole's size, a screw near the bit's
         let size = h.size;
-        if (k === 'shaft' && !SHAFTS[size]) size = SHAFT_ORDER.reduce((a, c) => (Math.abs(SHAFTS[c].d - h.d) < Math.abs(SHAFTS[a].d - h.d) ? c : a), SHAFT_ORDER[0]);
-        if (k !== 'shaft' && h.kind === 'shaft') size = SCREW_ORDER.reduce((a, c) => (Math.abs(SCREWS[c].d - h.d) < Math.abs(SCREWS[a].d - h.d) ? c : a), SCREW_ORDER[0]);
+        if (k === 'shaft' && !SHAFTS[size]) size = nearestSize(SHAFTS, SHAFT_ORDER, h.d);
+        if (k === 'drill' && !DRILLS[size]) size = nearestSize(DRILLS, DRILL_ORDER, h.d);
+        if (k !== 'shaft' && k !== 'drill' && (h.kind === 'shaft' || h.kind === 'drill')) size = nearestSize(SCREWS, SCREW_ORDER, h.d);
+        if (k === 'drill') fit = false;
+        else if (h.kind === 'drill') fit = true;
         retable(size, k, h.fit); render();
       };
       kinds.appendChild(b);
@@ -147,7 +154,7 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     if (!through) kids.push(field('Depth', num(depth, (v) => { depth = v; }, 0.1), unit));
 
     kids.push(head('Sizes'));
-    kids.push(field(shaft ? 'Shaft Ø' : 'Hole Ø', num(h.d, (v) => { h = { ...h, d: v, size: 'custom' }; }, 0.1), unit));
+    kids.push(field(shaft ? 'Shaft Ø' : drill ? 'Bit Ø' : 'Hole Ø', num(h.d, (v) => { h = { ...h, d: v, size: 'custom' }; }, 0.1), unit));
     if (shaft) {
       kids.push(field('Flats', seg([['1', 'One (D)'], ['2', 'Two (double D)']], String(h.flats ?? 1), (v) => {
         const n = v === '2' ? 2 : 1;
@@ -185,9 +192,9 @@ export function openHoleDialog(root: HTMLElement, o: HoleDialogOpts) {
     cb.type = 'checkbox'; cb.checked = fit;
     cb.onchange = () => { fit = cb.checked; render(); };
     fitBox.append(cb, document.createTextNode(` Add printer fit (+${toU(o.partFit).toFixed(inch ? 3 : 2)} ${unit})`));
-    kids.push(fitBox);
+    if (!drill) kids.push(fitBox);
 
-    const g = fit ? o.partFit : 0;
+    const g = fit && !drill ? o.partFit : 0;
     kids.push(note(`Made Ø ${toU(h.d + g).toFixed(inch ? 3 : 2)} ${unit}${shaft ? `, ${toU((h.flatAF ?? h.d) + g).toFixed(inch ? 3 : 2)} ${unit} across the flat${h.flats === 2 ? 's' : ''}` : ''}${g ? (shaft ? ' (sizes + printer fit)' : ` (Ø ${toU(h.d).toFixed(inch ? 3 : 2)} + printer fit)`) : ''}.`));
 
     const pic = document.createElement('div');
@@ -217,6 +224,7 @@ function kindIcon(k: HoleKind): string {
   const wall = '<rect x="2" y="6" width="24" height="16" fill="currentColor" opacity=".18"/>';
   const shapes: Record<HoleKind, string> = {
     clear: '<rect x="11" y="6" width="6" height="16"/>',
+    drill: '',
     tap: '<rect x="12" y="6" width="4" height="16"/><path d="M12 9h4M12 12h4M12 15h4M12 18h4" stroke-width=".8"/>',
     insert: '<rect x="10" y="6" width="8" height="10"/><path d="M10 9h8M10 12h8" stroke-width=".8"/>',
     cbore: '<path d="M8 6v5h3v11h6V11h3V6z"/>',
@@ -224,6 +232,8 @@ function kindIcon(k: HoleKind): string {
     nut: '<path d="M11 6h6v11h3v5H8v-5h3z"/>',
     shaft: '',
   };
+  // the drill: a bit plunging into the material
+  if (k === 'drill') return '<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><rect x="2" y="14" width="24" height="12" fill="currentColor" opacity=".18"/><rect x="11.5" y="14" width="5" height="7" fill="var(--bg2)"/><path d="M12 2h4v10l-2 3-2-3z" fill="currentColor" opacity=".55"/><path d="M12 5l4 2M12 8l4 2" stroke-width=".8"/></svg>';
   // the shaft: seen end on, a D
   if (k === 'shaft') return '<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><rect x="2" y="2" width="24" height="24" fill="currentColor" opacity=".18"/><path d="M10 7.3h3.5a6.7 6.7 0 1 1 0 13.4H10z" fill="var(--bg2)"/></svg>';
   return `<svg viewBox="0 0 28 28" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round">${wall}<g fill="var(--bg2)">${shapes[k]}</g></svg>`;
