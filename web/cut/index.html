@@ -66,7 +66,8 @@
   .seg, .seg2 { display: flex; } .seg button, .seg2 button { flex: 1; padding: 0; height: 36px; font-size: 13px; border-radius: 0; background: var(--panel2); color: var(--text); border: 1px solid var(--line); margin-left: -1px; font-weight: 500; }
   .seg button:first-child, .seg2 button:first-child { border-radius: 8px 0 0 8px; margin-left: 0; } .seg button:last-child, .seg2 button:last-child { border-radius: 0 8px 8px 0; }
   .seg button.on { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 700; }
-  #ron.on { background: var(--ok); color: var(--bg); border-color: var(--ok); font-weight: 700; }
+  .router { height: 40px; width: 100%; font-size: 14px; font-weight: 600; border-radius: 8px; background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  .router.on { background: #e0564f; color: #fff; border-color: #e0564f; }
   .line { display: flex; gap: 5px; align-items: center; } .line.wrap { flex-wrap: wrap; }
   .line > .lab { flex: none; width: 46px; }
   .line button { flex: 1; padding: 8px 4px; font-size: 13px; white-space: nowrap; } .line.wrap button { flex: none; padding: 8px 10px; }
@@ -78,9 +79,6 @@
   #zinfo { font-size: 11px; }
   select, input[type=number], input[type=text], input[type=password] { font: inherit; width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
   label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; }
-  .io { display: flex; gap: 4px; align-items: center; font-size: 11px; color: var(--dim); flex-wrap: wrap; }
-  .io i { width: 16px; height: 16px; border-radius: 4px; background: var(--panel2); border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-style: normal; font-size: 10px; }
-  .io i.on { background: var(--ok); color: var(--bg); border-color: var(--ok); }
   .grp { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .grp > b { font-size: 13px; }
   .plan { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -151,7 +149,7 @@
           <div class="lab">Speed</div>
           <div class="seg" id="spd"><button data-v="M">Slow</button><button data-v="J">Fast</button></div>
           <div class="lab">Router</div>
-          <div class="seg2"><button class="ghost" id="ron">On</button><button class="ghost" id="roff">Off</button></div>
+          <button class="router" id="router" title="Output 1: arms the router and turns it on; press again to turn it off">Router: off</button>
         </div>
       </div>
       <div class="line"><span class="lab">Go to</span><span class="xy">X<input type="number" id="gx" step="any" title="Type X, then Y, and press Enter"></span><span class="xy">Y<input type="number" id="gy" step="any" title="Press Enter to send the head here"></span><button id="goto">Go</button></div>
@@ -169,7 +167,6 @@
       </div>
       <div class="line"><span class="lab">Cut from</span><select id="cutfrom" title="Which zero jobs cut from. The head does not move."><option value="machine">Machine Home</option><option value="project">Project Home</option></select></div>
       <div class="note" id="zinfo"></div>
-      <div class="io" id="io"></div>
     </div>
 
     <details>
@@ -668,8 +665,8 @@ function renderZero(s) {
   if (s.zxy === 'check') card('xy', 'X and Y homing finished', 'X ' + s.x.toFixed(3) + ', Y ' + s.y.toFixed(3));
   if (s.zz === 'check') card('z', 'Z zeroing finished', 'Z ' + s.z.toFixed(3));
 }
-$('ron').onclick = () => command('SO,1,1', 'Turn the router ON? Make sure the machine is clear.');
-$('roff').onclick = () => command('SO,1,0');
+// Router = output 1 (arms the router and turns it on). Off needs no question.
+$('router').onclick = () => (st && (st.outputs & 1)) ? command('SO,1,0') : command('SO,1,1', 'Arm and turn ON the router? Make sure the bit and the area around it are clear.');
 
 $('send').onclick = () => $('pick').click();
 $('pick').onchange = async () => {
@@ -724,13 +721,6 @@ function renderPrompts(list) {
     c.appendChild(bs); host.appendChild(c);
   }
 }
-function renderIO(s) {
-  let h = 'Out ';
-  for (let i = 0; i < 8; i++) h += '<i class="' + ((s.outputs >> i & 1) ? 'on' : '') + '">' + (i + 1) + '</i>';
-  h += ' &nbsp;In ';
-  for (let i = 0; i < 8; i++) h += '<i class="' + ((s.inputs >> i & 1) ? 'on' : '') + '">' + (i + 1) + '</i>';
-  if ($('io').innerHTML !== h) $('io').innerHTML = h;
-}
 function beep() { try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; o.connect(g); g.connect(a.destination); g.gain.setValueAtTime(0.2, a.currentTime); g.gain.exponentialRampToValueAtTime(0.001, a.currentTime + 0.9); o.start(); o.stop(a.currentTime + 0.9); } catch (e) { } }
 
 async function tick() {
@@ -771,12 +761,13 @@ async function tick() {
       : !job || active ? '' : noZ && !s.preview ? 'Start needs a Z zero (Z on plate or Z here). Moves and Trace work without one.' : !s.local && fr && fr.box ? 'Trace works on the ShopBot laptop.' : '';
     $('tracewhy').hidden = !why; $('tracewhy').textContent = why;
     $('trace').title = !(fr && fr.box) ? 'Send or open a G-code job first' : 'A fast dry run round the outline of the whole job, to check it sits on the sheet: 2 in above the material once Z is zeroed, otherwise at the height it is now';
-    $('ron').classList.toggle('on', !!(s.outputs & 1));
+    const rOn = !!(s.outputs & 1);
+    $('router').classList.toggle('on', rOn); $('router').textContent = rOn ? 'Router ON: turn off' : 'Router: off';
     $('lockstate').hidden = !!s.local; if (!s.local) $('lockstate').textContent = 'Away from the machine: watch, Pause and Stop only.';
     ctlLock();
     // the bed (and travel limit) as the bridge keeps it
     if (s.bed && (s.bed[0] !== S.bedW || s.bed[1] !== S.bedH)) { S.bedW = s.bed[0]; S.bedH = s.bed[1]; store.set('bedW', S.bedW); store.set('bedH', S.bedH); if (document.activeElement !== $('sw')) $('sw').value = S.bedW; if (document.activeElement !== $('sh')) $('sh').value = S.bedH; draw(); }
-    renderPrompts(s.dialogs || []); renderZero(s); renderHomes(s); renderPlan(s); renderIO(s);
+    renderPrompts(s.dialogs || []); renderZero(s); renderHomes(s); renderPlan(s);
     if (job && job.total > 0 && (active || finished || prog.i > 0)) {
       const dn = finished ? job.total : doneTime(), frac = dn / job.total;
       let ratio = 1; if (knowStart && dn > 20 && activeMs > 0) ratio = Math.max(0.4, Math.min(3, (activeMs / 1000) / dn));
@@ -795,6 +786,7 @@ function ctlLock() {
   const s = st; if (!s) return;
   const idle2 = s.sb3 && !(s.running || s.paused) && !s.pending && !s.queued && !s.task, can = idle2 && s.local;
   document.querySelectorAll('#ctl button').forEach(b => { if (!b.closest('.seg')) b.disabled = !can || (b.dataset.need === 'mref' && !s.mref); });
+  $('router').disabled = !s.local || !s.sb3 || (!(s.outputs & 1) && !can);
   $('gomachine').disabled = $('saveplace').disabled = !can || !s.mref; $('goproject').disabled = !can || !(s.zeroIs === 'project' || (s.mref && s.proj));
   $('cutfrom').disabled = !can || !s.mref; $('cutfrom').options[1].disabled = !s.proj;
 }

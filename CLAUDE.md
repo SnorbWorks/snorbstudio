@@ -433,7 +433,10 @@ library and Settings; both can watch the one bridge at once.
 - **Side panel (owner, 2026-12-10):** everything used often stays in view with
   no scrolling: Start / Pause / Resume / Stop in one row, then Send a file,
   Jobs on ShopBot and Library as buttons (the last two open lists over the
-  page), then the move pad with Step, Speed and Router beside it, Go to X/Y
+  page), then the move pad with Step, Speed and the Router button beside it
+  (owner, 2026-12-18: only output 1 matters, it arms and turns the router on;
+  one button, red while on, asks before turning on; the 8 outputs/inputs row
+  is gone), Go to X/Y
   (Enter sends, Go does too), Zero, Send to (homes and saved spots) and Cut
   from. Explanations live in tooltips and the confirm boxes, not in the panel.
 
