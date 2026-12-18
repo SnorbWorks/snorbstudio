@@ -26,7 +26,17 @@ export interface Op {
   dir: 'climb' | 'conventional';
 }
 
-export interface Contour { id: string; pts: P2[]; closed: boolean; op: Op; note?: string }
+export interface Contour { id: string; pts: P2[]; closed: boolean; op: Op; note?: string; layer?: string; cadLayer?: string }   // cadLayer: the SnorbCAD layer it came from (until placed)   // layer: a CAM layer id (none: the first cutting layer)
+
+/**
+ * A layer: cuts that belong together, run as one block in the Cut Order
+ * unless one is deliberately split out. A setup layer holds what holds the
+ * job down (targets); it runs first, with a pause after it.
+ */
+export interface CamLayer { id: string; name: string; setup?: boolean; cut: boolean; show: boolean }
+
+/** A target: a shallow mark drilled with the bit already in, where a screw goes to hold the sheet down. */
+export interface Target { id: string; x: number; y: number; depth: number; layer: string }
 
 export interface Part {
   id: string;
@@ -81,6 +91,39 @@ export interface Job {
   placed: Placed[];
   seq?: SeqItem[];        // the cut order as arranged by hand (cut = placed id : outline id); absent = automatic
   groups?: CutGroup[];
+  layers?: CamLayer[];    // top first (none: one cutting layer)
+  targets?: Target[];
+  loose?: string[];       // cuts split out of their layer's block on purpose
+  screwClear?: number;    // round a target, how far no cut may come (mm): the screw head and some room
+}
+
+export const FIRST_LAYER = 'L1';
+export const TARGET_DEPTH = 0.0625 * 25.4;
+export const SCREW_CLEAR = 0.25 * 25.4;
+
+/** The job's layers, top first (one cutting layer when it has none yet). */
+export function layersOf(job: Job): CamLayer[] {
+  return job.layers?.length ? job.layers : [{ id: FIRST_LAYER, name: 'Layer 1', cut: true, show: true }];
+}
+/** The layers list, made if there is none (inside a change). */
+export function ensureLayers(job: Job): CamLayer[] {
+  if (!job.layers?.length) job.layers = layersOf(job).map((l) => ({ ...l }));
+  return job.layers;
+}
+/** The layer an outline is on: its own, else the first cutting layer. */
+export function layerOf(job: Job, id: string | undefined): CamLayer {
+  const ls = layersOf(job);
+  return ls.find((l) => l.id === id) ?? ls.find((l) => !l.setup) ?? ls[0];
+}
+/** A layer by name, made (at the bottom, or for setup at the top) if there is none. Inside a change. */
+export function layerNamed(job: Job, name: string, setup = false): CamLayer {
+  const ls = ensureLayers(job);
+  let l = ls.find((x) => x.name === name && !!x.setup === setup);
+  if (!l) {
+    l = { id: camId('L'), name, cut: true, show: true, ...(setup ? { setup: true } : {}) };
+    if (setup) ls.unshift(l); else ls.push(l);
+  }
+  return l;
 }
 
 export const IN = 25.4;

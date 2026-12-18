@@ -5,7 +5,7 @@
 // tabs lift the bit over a strip of the outline on the deepest passes, and
 // each pass ramps in along the path instead of plunging straight down.
 import ClipperLib from 'clipper-lib';
-import { Bit, Contour, Job, Op, P2, bitOf, drillSpot, maxPassOf, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
+import { Bit, Contour, Job, Op, P2, bitOf, drillSpot, layerOf, maxPassOf, pathLength, placer, pointAt, pointIn, signedArea } from './job.js';
 
 const S = 1000; // clipper works in integers: µm
 
@@ -109,6 +109,9 @@ export interface Cut {
   tabZ: number;
   tracks: Track[];       // in the order cut at each level
   linkAtDepth: boolean[];// for track k > 0: can the bit go straight there from the end of track k-1 without lifting
+  layer?: string;        // the CAM layer it is on
+  setup?: boolean;       // on a setup layer (a target)
+  target?: P2;           // a target: where it is
 }
 
 export interface Move { x: number; y: number; z: number; kind: 'rapid' | 'plunge' | 'cut' }
@@ -130,6 +133,8 @@ export function planJob(job: Job): Plan {
     const sheetPts = part.contours.map((c) => c.pts.map(T));
     part.contours.forEach((c, i) => {
       if (c.op.kind === 'none' || c.pts.length < 2) return;
+      const layer = layerOf(job, c.layer);
+      if (!layer.cut) return;                              // its layer is switched off
       // a pocket leaves standing whatever's drawn inside it that isn't cut (or is cut round the outside)
       const islands = part.contours
         .map((o, j) => ({ o, j }))
@@ -138,9 +143,20 @@ export function planJob(job: Job): Plan {
         .map(({ j }) => sheetPts[j]);
       const label = `${part.name} · ${c.note || `outline ${i + 1}`}`;
       const cut = makeCut(job, `${pl.id}:${c.id}`, label, c, sheetPts[i], islands, warnings);
-      if (cut) cuts.push(cut);
+      if (cut) { cut.layer = layer.id; cut.setup = !!layer.setup; cuts.push(cut); }
     });
   }
+  // targets: a shallow plunge with the job's bit, its own size
+  (job.targets || []).forEach((t, n) => {
+    const layer = layerOf(job, t.layer);
+    if (!layer.cut) return;
+    const bit = job.bits.find((b) => b.id === job.bit) || job.bits[0];
+    const r = bit.dia / 2;
+    const pts: P2[] = Array.from({ length: 24 }, (_, k) => [t.x + r * Math.cos((k / 24) * 2 * Math.PI), t.y + r * Math.sin((k / 24) * 2 * Math.PI)]);
+    const op: Op = { kind: 'drill', depth: Math.max(0.05, t.depth), z0: 0, fill: 'offset', tabs: [], tabWidth: 0, tabThick: 0, ramp: 0, dir: 'climb' };
+    const cut = makeCut(job, `setup:${t.id}`, `Target ${n + 1}`, { id: t.id, pts, closed: true, op }, pts, [], warnings);
+    if (cut) { cut.layer = layer.id; cut.setup = true; cut.target = [t.x, t.y]; cuts.push(cut); }
+  });
   return { cuts: orderCuts(cuts), warnings };
 }
 

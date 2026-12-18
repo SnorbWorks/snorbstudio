@@ -688,3 +688,60 @@
 .ds-straight-pop button:hover { border-color: var(--accent); }
 .ds-straight-pop label { display: flex; align-items: center; gap: 4px; }
 .ds-straight-pop input { width: 52px; background: var(--card); border: 1px solid var(--line); border-radius: 5px; color: var(--text); padding: 3px 5px; text-align: center; }
+
+/* SnorbCAM: setup toolbar, targets, layers, preflight */
+.cm-wrap { position: relative; }
+.cm-toolbox { position: absolute; left: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; background: rgba(33,20,39,.92); border: 1px solid var(--line); border-radius: 10px; padding: 4px; z-index: 2; }
+.cm-toolbox button { width: 34px; height: 34px; border: 1px solid transparent; border-radius: 7px; background: none; color: var(--text); font-size: 18px; cursor: pointer; line-height: 1; }
+.cm-toolbox button:hover { border-color: var(--line); }
+.cm-toolbox button.active { background: var(--card2); border-color: var(--accent); color: var(--accent); }
+.cm-target .cm-keep { fill: rgba(95,208,214,.10); stroke: #2a9aa1; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.cm-target .cm-mark { fill: #2a9aa1; stroke: none; }
+.cm-target .cm-cross { stroke: #0f5f64; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.cm-target.on .cm-keep { stroke: #b04aa5; stroke-width: 2; stroke-dasharray: none; }
+.cm-target.hot .cm-keep { fill: rgba(229,143,192,.25); }
+.cm-target.bad .cm-keep { fill: rgba(220,50,50,.22); stroke: #d23; stroke-dasharray: none; }
+.cm-target.off { opacity: .35; }
+.cm-k.off { stroke: #b5b5b5 !important; fill: none !important; stroke-dasharray: 2 3; }
+
+.cm-layers { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 8px; }
+.cm-layer { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid #f7b6c8; border-radius: 8px; padding: 5px 6px; }
+.cm-layer.setup { border-left-color: #5fd0d6; }
+.cm-layer.off .cm-ord-body { opacity: .5; }
+.cm-layer .cm-ord-body b { cursor: text; }
+.cm-layer-cut { flex: none; font-size: 12px; white-space: nowrap; }
+.cm-eye { width: 24px; }
+
+.cm-checks { border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); margin: 6px 0 10px; overflow: hidden; }
+.cm-checks-h { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; font-weight: 600; font-size: 13px; }
+.cm-checks-h.stop { background: rgba(220,60,60,.25); }
+.cm-checks-h.warn { background: rgba(240,179,90,.2); }
+.cm-checks-h.ok { background: rgba(120,200,130,.2); }
+.cm-check-i { padding: 5px 8px; font-size: 12px; border-top: 1px solid var(--line); }
+.cm-check-i[title] { cursor: pointer; }
+.cm-check-i[title]:hover { background: var(--card); }
+.cm-check-i.stop { color: #ff9b9b; }
+.cm-check-i.warn { color: #f0c27a; }
+
+/* steps and setup: smaller, indented cards, one colour each */
+.cm-ord-step, .cm-ord-setup { margin-left: 18px; padding: 2px 6px; border-style: solid; }
+.cm-ord-step .cm-ord-body, .cm-ord-setup .cm-ord-body { font-size: 11px; }
+.cm-ord-step .cm-ord-body b, .cm-ord-setup .cm-ord-body b { font-size: 12px; }
+.cm-ord-setup { border-left-color: #5fd0d6; background: rgba(95,208,214,.10); }
+.cm-ord-step.cm-st-pause { border-left-color: #f0b35a; background: rgba(240,179,90,.10); }
+.cm-ord-step.cm-st-toolchange { border-left-color: #7fa8f0; background: rgba(127,168,240,.10); }
+.cm-ord-step.cm-st-material { border-left-color: #8fd18a; background: rgba(143,209,138,.10); }
+.cm-ord-step.cm-st-custom { border-left-color: #f0876a; background: rgba(240,135,106,.10); }
+.cm-ord-step.cm-st-pause .cm-ord-body b { color: #f0b35a; }
+.cm-ord-step.cm-st-toolchange .cm-ord-body b { color: #9dbcf5; }
+.cm-ord-step.cm-st-material .cm-ord-body b { color: #a6dca2; }
+.cm-ord-step.cm-st-custom .cm-ord-body b { color: #f4a08a; }
+.cm-ord-setup .cm-ord-body b { color: #7fdde2; }
+.cm-ord-layer:not(.cm-ord-setup) { border-left-color: #d9a3d8; }
+.cm-add-pause { border-color: #f0b35a !important; }
+.cm-add-toolchange { border-color: #7fa8f0 !important; }
+.cm-add-material { border-color: #8fd18a !important; }
+.cm-add-custom { border-color: #f0876a !important; }
+.cm-tp .cm-g-setup { stroke: #2a9aa1; }
+.cm-ord-cut.cm-g-setup { border-left-color: #5fd0d6; background: rgba(95,208,214,.10); margin-left: 18px; padding: 2px 6px; }
+.cm-layer { flex-wrap: wrap; } .cm-layer .cm-ord-body { min-width: 90px; }

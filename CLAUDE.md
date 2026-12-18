@@ -339,6 +339,24 @@ the Cut Order): cuts that stay together as one row and move as one;
 "Apply to entire group" (copies one cut's settings to the rest). Selection is
 a set of `placed id:outline id` keys and can span parts.
 
+**Layers, targets, preflight** (owner, 2026-12-18; `job.layers`, `job.targets`,
+the Layers tab, `preflight.ts`, `design/test/camlayers.test.mjs`): a CAM layer
+has a name, **Cut** (off = left out of the job, drawn grey) and show. Outlines
+have `layer` (none = the first cutting layer). With two or more layers in use,
+each layer is one block (group id `layer:<id>`) in the Cut Order, opened by
+default; a cut split out on purpose goes in `job.loose` (owner: keep together
+unless deliberately split). SnorbCAD object layers arrive by name
+(`forCam`, `cadLayer` on import). **Setup layers** hold **targets** (the ⊕ tool
+on the sheet's left toolbar, T): a centre plunge with the default bit, depth
+0.0125–0.125", just to mark where a hold-down screw goes. Setup runs first and
+gets an automatic **"Screw the sheet down"** pause after it. Each target keeps
+cuts `screwClear` (default 1/4") away beyond the bit; **Preflight** (button,
+and run on Send) stops the send if a cut's bit comes inside that, or a target
+or part is off the sheet, or a cut was skipped; warnings (target inside a part,
+cut into the spoilboard, cut-free order, a layer switched off) can be sent.
+Steps and setup show as smaller indented cards, one colour each (pause amber,
+tool change blue, material green, other coral, setup cyan).
+
 **Send to SnorbCut** posts the whole job as one text to `/cut-api/plan`
 (`planText`: `SNORBPLAN 1`, then `#stage|label` + that stage's G-code and
 `#step|kind|name|goto|rezero|note` lines). The bridge (0.5+) keeps it as

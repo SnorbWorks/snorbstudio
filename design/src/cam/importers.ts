@@ -5,6 +5,7 @@ import { Contour, P2, Part, camId, guessOps, newOp, signedArea } from './job.js'
 import { Feature, Project, applyOps, centreLine, bodyOutline, depthRange, fitOf, instances, isShape, profile } from '../model.js';
 import { VIEWS } from '../views.js';
 import { holeLabel } from '../holes.js';
+import { layerOf as cadLayerOf, layersOf as cadLayersOf } from '../layers.js';
 
 const TOL = 0.02;
 
@@ -467,13 +468,18 @@ export function importCad(p: Project, name = p.name): { part: Part; notes: strin
   if (!p.stock.off) {
     push(bodyOutline(p), 'outside', 0, T, 'body outline');
   }
+  const named = (p.layers?.length ?? 0) > 0 && cadLayersOf(p).filter((l) => l.kind === 'object').length > 1;
   for (const f of p.features) {
     if (!isShape(f)) continue;
-    if (f.type === 'text') { notes.push(`Text "${f.text?.s ?? ''}" isn't cut yet — export the view as a DXF for engraving`); continue; }
-    if (f.view !== 'top' && f.view !== 'bottom') { notes.push(`${nameOf(f)} is drawn on the ${f.view} face — not cut (a router cuts from the top)`); continue; }
+    const before = contours.length;
+    try { importFeature(f); } finally { if (named) for (const c of contours.slice(before)) c.cadLayer = cadLayerOf(p, f).name; }
+  }
+  function importFeature(f: Feature) {
+    if (f.type === 'text') { notes.push(`Text "${f.text?.s ?? ''}" isn't cut yet — export the view as a DXF for engraving`); return; }
+    if (f.view !== 'top' && f.view !== 'bottom') { notes.push(`${nameOf(f)} is drawn on the ${f.view} face — not cut (a router cuts from the top)`); return; }
     if (f.view === 'bottom' || f.far) {
       if (f.op === 'cut' && f.through) { /* a through cut is the same from either side */ }
-      else { notes.push(`${nameOf(f)} is on the bottom face — flip the part and cut it as a second job`); continue; }
+      else { notes.push(`${nameOf(f)} is on the bottom face — flip the part and cut it as a second job`); return; }
     }
     const grow = fitOf(f, p);
     for (const ops of instances(f)) {

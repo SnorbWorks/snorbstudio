@@ -1,10 +1,11 @@
 // SnorbCAM: the tab. A sheet of material with parts laid on it; click an
 // outline to say how it's cut; the bit's paths show on the sheet as you go;
 // Export writes the ShopBot G-code (one file per bit).
-import { Bit, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
+import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, Target, SCREW_CLEAR, TARGET_DEPTH, ensureLayers, layerNamed, layerOf, layersOf, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
 import { Plan, byBit, gcode, movesFor, planJob, runTime, passWords } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
-import { Entry, GROUP_NAME, STEP_NAME, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
+import { Issue, preflight } from './preflight.js';
+import { Entry, GROUP_NAME, STEP_NAME, cutGroups, describeStep, groupOf, moveUnit, newStep, planText, runList, sequence, toSeq, unitsOf } from './sequence.js';
 
 interface Studio { show?: (p: string) => void }
 
@@ -31,16 +32,22 @@ const html = `
   </div>
   <label class="cm-show"><input type="checkbox" id="cm-paths" checked> Toolpaths</label>
   <button class="btn" id="cm-export" title="Save the G-code as files (one per stage) to run in the ShopBot software yourself">Export G-code</button>
+  <button class="btn" id="cm-check" title="Look for problems before sending: cuts over a screw target, parts off the sheet, cuts that were skipped">Preflight</button>
   <button class="btn primary" id="cm-send" title="Send the whole job, with its cut order and steps, to SnorbCut on the ShopBot laptop">Send to SnorbCut</button>
 </div>
 <div class="ds-body">
   <div class="ds-sheet-wrap cm-wrap">
     <svg class="ds-sheet cm-sheet" id="cm-svg"></svg>
+    <div class="cm-toolbox" id="cm-toolbox">
+      <button data-tool="select" title="Select and move (V)">&#x2196;</button>
+      <button data-tool="target" title="Target (T): click on the sheet to place a shallow mark where a hold-down screw goes. It is drilled with the bit already in, before anything else, then the job pauses for the screws.">&#x2295;</button>
+    </div>
     <div class="cm-hint" id="cm-hint"></div>
   </div>
   <div class="ds-side">
     <div class="cm-tabs" id="cm-tabs">
       <button data-tab="props" title="The sheet, the bits, and how the selected outline is cut">Properties</button>
+      <button data-tab="layers" title="Layers: name them, switch their cuts on or off, and hold-down targets on a setup layer">Layers</button>
       <button data-tab="order" title="The order the cuts run in, and the steps between them">Cut Order</button>
     </div>
     <div class="ds-panel" id="cm-panel"></div>
@@ -62,11 +69,19 @@ export function mount(root: HTMLElement, studio: Studio) {
   let sel = new Set<string>();
   const K = (plId: string, cId: string) => `${plId}:${cId}`;
   const selAll = (pl: Placed) => new Set(partOf(pl).contours.map((c) => K(pl.id, c.id)));
-  let openGroups = new Set<string>();   // groups shown opened in the Cut Order
+  let openGroups = new Set<string>();   // groups shown opened in the Cut Order (layers: shown closed)
   let nameGroup = '';                   // the group being renamed
   let plan: Plan | null = null;
   let entries: Entry[] = [];        // the cut order, worked out from the plan
-  let sideTab: 'props' | 'order' = 'props';
+  type Tab = 'props' | 'layers' | 'order';
+  let sideTab: Tab = 'props';
+  let tool: 'select' | 'target' = 'select';
+  let showChecks = false;           // the preflight list is open in the Cut Order
+  let nameLayer = '';               // the layer being renamed
+  const TK = (t: Target) => `setup:${t.id}`;
+  const selTargets = () => (job.targets || []).filter((t) => sel.has(TK(t)));
+  const targetLayer = (j: Job) => layersOf(j).find((l) => l.setup) || layerNamed(j, 'Setup', true);
+  const DEPTH_MIN = 0.0125 * IN, DEPTH_MAX = 0.125 * IN;
   let hot = new Set<string>();      // the cuts the pointer is over in the Cut Order list
   let editStep = '';                // the step whose settings are open
   let spots: string[] = [];         // saved spots in SnorbCut, for a step's "move the head to"
@@ -147,10 +162,12 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (($('#cm-paths') as HTMLInputElement).checked && plan) {
       const tp = el('g', { class: 'cm-tp' }, g);
       for (const c of plan.cuts) {
+        if (c.target || !layerOf(job, c.layer).show) continue;
         if (c.op.kind === 'drill') { const [x, y] = c.tracks[0].pts[0]; el('circle', { cx: x, cy: y, r: c.bit.dia / 2, class: `cm-cut cm-drill${hot.has(c.key) ? ' hot' : ''}` }, tp); continue; }
         for (const t of c.tracks) el('path', { d: d(t.pts, t.closed), 'stroke-width': c.bit.dia, class: `cm-cut cm-${c.op.kind}${hot.has(c.key) ? ' hot' : ''}` }, tp);
       }
     }
+    drawTargets(g);
     for (const pl of job.placed) {
       const part = partOf(pl);
       if (!part) continue;
@@ -160,9 +177,11 @@ export function mount(root: HTMLElement, studio: Studio) {
       const [x0, y0, x1, y1] = placedBox(part, pl);
       if (isSel) el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, class: 'cm-box' }, pg);
       for (const c of part.contours) {
+        const lay = layerOf(job, c.layer);
+        if (!lay.show) continue;
         const pts = c.pts.map(T);
         const on = sel.has(K(pl.id, c.id));
-        el('path', { d: d(pts, c.closed), class: `cm-k cm-${c.op.kind}${on ? ' on' : ''}` }, pg);
+        el('path', { d: d(pts, c.closed), class: `cm-k cm-${c.op.kind}${on ? ' on' : ''}${lay.cut ? '' : ' off'}` }, pg);
         // tabs
         if (c.closed && c.op.tabs.length && (c.op.kind === 'outside' || c.op.kind === 'inside' || c.op.kind === 'on')) {
           c.op.tabs.forEach((f, i) => {
@@ -171,6 +190,23 @@ export function mount(root: HTMLElement, studio: Studio) {
           });
         }
       }
+    }
+  }
+
+  /** Targets: the bit's mark, a cross to aim the screw at, and the ring no cut may enter. */
+  function drawTargets(g: Element) {
+    const bit = job.bits.find((b) => b.id === job.bit) || job.bits[0];
+    const clear = job.screwClear ?? SCREW_CLEAR, px = 1 / pxPerMm();
+    const bad = new Set(showChecks && plan ? preflight(job, plan, entries).filter((i) => i.level === 'stop').flatMap((i) => i.keys) : []);
+    for (const t of job.targets || []) {
+      const lay = layerOf(job, t.layer);
+      if (!lay.show) continue;
+      const k = TK(t);
+      const tg = el('g', { class: `cm-target${sel.has(k) ? ' on' : ''}${hot.has(k) ? ' hot' : ''}${bad.has(k) ? ' bad' : ''}${lay.cut ? '' : ' off'}` }, g);
+      el('circle', { cx: t.x, cy: t.y, r: bit.dia / 2 + clear, class: 'cm-keep' }, tg);
+      el('circle', { cx: t.x, cy: t.y, r: bit.dia / 2, class: 'cm-mark' }, tg);
+      const a = bit.dia / 2 + 6 * px;
+      el('path', { d: `M${t.x - a} ${t.y}H${t.x + a}M${t.x} ${t.y - a}V${t.y + a}`, class: 'cm-cross' }, tg);
     }
   }
 
@@ -184,6 +220,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       const [x0, y0, x1, y1] = placedBox(part, pl);
       if (p[0] < x0 - tol || p[0] > x1 + tol || p[1] < y0 - tol || p[1] > y1 + tol) continue;
       for (const c of part.contours) {
+        if (!layerOf(job, c.layer).show) continue;
         const pts = c.pts.map(T), n = pts.length;
         for (let i = 0; i < (c.closed ? n : n - 1); i++) {
           const a = pts[i], b = pts[(i + 1) % n];
@@ -195,6 +232,11 @@ export function mount(root: HTMLElement, studio: Studio) {
       }
     }
     return best;
+  }
+  function hitTarget(p: P2): Target | null {
+    const tol = Math.max(8 / pxPerMm(), (job.bits.find((b) => b.id === job.bit) || job.bits[0]).dia / 2);
+    for (const t of [...(job.targets || [])].reverse()) if (layerOf(job, t.layer).show && Math.hypot(t.x - p[0], t.y - p[1]) < tol) return t;
+    return null;
   }
   function hitPart(p: P2): Placed | null {
     for (const pl of [...job.placed].reverse()) {
@@ -225,7 +267,9 @@ export function mount(root: HTMLElement, studio: Studio) {
   type Drag =
     | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
     | { kind: 'move'; at: P2; pl: string; x: number; y: number; moved: boolean; snap: string }
-    | { kind: 'tab'; pl: string; k: string; i: number; snap: string };
+    | { kind: 'tab'; pl: string; k: string; i: number; snap: string }
+    | { kind: 'target'; id: string; at: P2; x: number; y: number; moved: boolean; snap: string };
+  const snapAt = (v: number, free: boolean) => { const q = free ? 0.01 : units === 'in' ? IN / 16 : 1; return Math.round(v / q) * q; };
   let drag: Drag | null = null;
 
   svg.addEventListener('pointerdown', (e) => {
@@ -233,6 +277,23 @@ export function mount(root: HTMLElement, studio: Studio) {
     svg.setPointerCapture(e.pointerId);
     const p = toSheet(e);
     if (e.button === 1 || e.altKey && !e.shiftKey) { drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
+    if (tool === 'target') {
+      const t: Target = { id: camId('t'), x: snapAt(p[0], e.altKey), y: snapAt(p[1], e.altKey), depth: TARGET_DEPTH, layer: '' };
+      change((j) => { t.layer = targetLayer(j).id; (j.targets ||= []).push(t); });
+      selPlaced = null; sel = new Set([TK(t)]);
+      refresh(false);
+      return;
+    }
+    const tg = hitTarget(p);
+    if (tg) {
+      const k = TK(tg);
+      if (e.shiftKey || e.metaKey) { if (sel.has(k)) sel.delete(k); else sel.add(k); }
+      else if (!sel.has(k)) sel = new Set([k]);
+      selPlaced = null;
+      drag = { kind: 'target', id: tg.id, at: p, x: tg.x, y: tg.y, moved: false, snap: JSON.stringify(job) };
+      refresh(false);
+      return;
+    }
     const tab = hitTab(p);
     if (tab) { drag = { kind: 'tab', pl: tab.pl.id, k: tab.c.id, i: tab.i, snap: JSON.stringify(job) }; return; }
     const h = hitOutline(p);
@@ -261,7 +322,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     const p = toSheet(e);
     status(p);
     if (!drag) {
-      svg.style.cursor = hitTab(p) ? 'grab' : hitOutline(p) || hitPart(p) ? 'move' : 'default';
+      svg.style.cursor = tool === 'target' ? 'crosshair' : hitTab(p) ? 'grab' : hitTarget(p) || hitOutline(p) || hitPart(p) ? 'move' : 'default';
       return;
     }
     if (drag.kind === 'pan') {
@@ -279,6 +340,14 @@ export function mount(root: HTMLElement, studio: Studio) {
       pl.y = Math.round((drag.y + dy) / snap) * snap;
       plan = null;
       draw();
+    } else if (drag.kind === 'target') {
+      const dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
+      if (!drag.moved && Math.hypot(dx, dy) * pxPerMm() < 3) return;
+      drag.moved = true;
+      const t = (job.targets || []).find((q) => q.id === (drag as any).id);
+      if (t) { t.x = snapAt(drag.x + dx, e.altKey); t.y = snapAt(drag.y + dy, e.altKey); }
+      plan = null;
+      draw();
     } else if (drag.kind === 'tab') {
       const pl = job.placed.find((q) => q.id === (drag as any).pl)!;
       const part = partOf(pl), c = part.contours.find((k) => k.id === (drag as any).k)!;
@@ -291,7 +360,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   const endDrag = () => {
     if (!drag) return;
-    if ((drag.kind === 'move' && drag.moved) || drag.kind === 'tab') {
+    if (((drag.kind === 'move' || drag.kind === 'target') && drag.moved) || drag.kind === 'tab') {
       undo.push(drag.snap); redo.length = 0; dirty = true; saveDraft();
       drag = null;
       refresh();
@@ -339,6 +408,10 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (mod && e.key.toLowerCase() === 'd' && pl) { e.preventDefault(); duplicate(pl); return; }
     if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); e.shiftKey ? doUngroup() : doGroup(); return; }
     if (e.key === 'f') { fit(); draw(); return; }
+    if (!mod && (e.key === 't' || e.key === 'v')) { setTool(e.key === 't' ? 'target' : 'select'); return; }
+    if (e.key === 'Escape' && tool !== 'select') { setTool('select'); return; }
+    const ts = selTargets();
+    if (ts.length && (e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removeTargets(ts); return; }
     if (e.key === 'Escape' && !pl && sel.size) { sel.clear(); refresh(false); return; }
     if (!pl) return;
     if ((e.key === 'Delete' || e.key === 'Backspace')) { e.preventDefault(); removePlaced(pl); return; }
@@ -356,7 +429,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ parts
 
   /** Put a new part on the sheet: to the right of what's there, else above it. */
-  function place(part: Part) {
+  function place(part: Part, also?: (j: Job) => void) {
     const [px0, py0, px1, py1] = partBox(part);
     const w = px1 - px0, h = py1 - py0, gap = units === 'in' ? IN / 2 : 10;
     let x = gap, y = gap;
@@ -367,7 +440,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       else { x = gap; y = Math.max(...boxes.map((b) => b[3])) + gap; }
     }
     const pl: Placed = { id: camId('pl'), part: part.id, x, y, rot: 0 };
-    change((j) => { j.parts.push(part); j.placed.push(pl); });
+    change((j) => { also?.(j); j.parts.push(part); j.placed.push(pl); });
     selPlaced = pl.id; sel = selAll(pl);
     if (w > job.sheet.w || h > job.sheet.h) flash(`${part.name} is bigger than the sheet`);
     refresh(false);
@@ -395,6 +468,11 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ groups
 
   const groups = (): CutGroup[] => job.groups || [];
+  /** The groups as the Cut Order shows them: the owner's, then one per layer. */
+  const allGroups = (): CutGroup[] => (plan ? cutGroups(job, plan.cuts) : groups());
+  const isLayerGroup = (id: string) => id.startsWith('layer:');
+  /** Split cuts out of their layer's block (they stay on the layer). */
+  const loosen = (keys: string[]) => change((j) => { j.loose = [...new Set([...(j.loose || []), ...keys])]; if (j.seq) j.seq = toSeq(entries); });
   const groupOfKey = (k: string) => groups().find((g) => g.cuts.includes(k));
   /** The selected outlines that exist, with their part. */
   function picked(): { pl: Placed; c: Contour; key: string }[] {
@@ -410,7 +488,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   const liveCuts = (g: CutGroup) => g.cuts.filter((k) => { const r = resolve(k); return !!r && r.c.op.kind !== 'none'; });
   const selectKeys = (keys: string[]) => { sel = new Set(keys); const first = keys[0] && resolve(keys[0]); selPlaced = first ? first.pl.id : null; refresh(false); };
   /** The groups the selection touches. */
-  const selGroups = () => groups().filter((g) => g.cuts.some((k) => sel.has(k)));
+  const selGroups = () => allGroups().filter((g) => g.cuts.some((k) => sel.has(k)));
 
   function doGroup() {
     const keys = picked().filter((x) => x.c.op.kind !== 'none').map((x) => x.key);
@@ -424,6 +502,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   function doUngroup(only?: string) {
     const ids = only ? [only] : selGroups().map((g) => g.id);
     if (!ids.length) { flash('Nothing selected is in a group.'); return; }
+    const lay = allGroups().filter((g) => ids.includes(g.id) && isLayerGroup(g.id));
+    if (lay.length) { loosen(lay.flatMap((g) => g.cuts)); if (lay.length === ids.length) return; }
     const asShown = toSeq(entries);   // the cuts stay where the group stood
     change((j) => { j.groups = (j.groups || []).filter((g) => !ids.includes(g.id)); if (j.seq) j.seq = asShown; });
   }
@@ -433,6 +513,9 @@ export function mount(root: HTMLElement, studio: Studio) {
     change((j) => { j.groups = (j.groups || []).map((g) => ({ ...g, cuts: g.id === gid ? [...new Set([...g.cuts, ...keys])] : g.cuts.filter((k) => !keys.includes(k)) })).filter((g) => g.cuts.length); });
   }
   function removeFromGroup(keys: string[]) {
+    const own = new Set(groups().flatMap((g) => g.cuts));
+    const fromLayer = keys.filter((k) => !own.has(k));
+    if (fromLayer.length) { loosen(fromLayer); if (fromLayer.length === keys.length) return; }
     change((j) => { j.groups = (j.groups || []).map((g) => ({ ...g, cuts: g.cuts.filter((k) => !keys.includes(k)) })).filter((g) => g.cuts.length); });
   }
 
@@ -452,7 +535,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     selectKeys([key, ...keys.filter((k) => k !== key)]);
     flash(`${keys.length} selected`);
   }
-  const TYPE_WORDS: Record<string, string> = { hole: 'holes', pocket: 'pockets', line: 'on-the-line cuts', inside: 'inside cuts', outside: 'cut-outs', none: 'outlines that are off', on: 'on-the-line cuts' };
+  const TYPE_WORDS: Record<string, string> = { setup: 'targets', hole: 'holes', pocket: 'pockets', line: 'on-the-line cuts', inside: 'inside cuts', outside: 'cut-outs', none: 'outlines that are off', on: 'on-the-line cuts' };
 
   /** Copy how one cut is set to every cut in its group (tabs are spread again on each outline). */
   function applyToGroup(g: CutGroup, from: Contour) {
@@ -545,10 +628,14 @@ export function mount(root: HTMLElement, studio: Studio) {
     panel.innerHTML = '';
     root.querySelectorAll<HTMLButtonElement>('#cm-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === sideTab));
     if (sideTab === 'order') { orderPanel(); return; }
+    if (sideTab === 'layers') { layersPanel(); return; }
+    const ts = selTargets();
+    if (ts.length) targetPanel(ts);
     const pl = job.placed.find((q) => q.id === selPlaced);
     const part = pl && partOf(pl);
     const ks = [...new Set(picked().map((x) => x.c))];
-    if (ks.length) { groupBar(); cutPanel(ks); }
+    if (ks.length) { groupBar(); cutPanel(ks); layerPick(ks); }
+    if (ts.length && !ks.length) return;
     if (pl && part) partPanel(pl, part);
     if (!pl) jobPanel();
   }
@@ -724,7 +811,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ the Cut Order tab
 
   root.querySelectorAll<HTMLButtonElement>('#cm-tabs button').forEach((b) => {
-    b.onclick = () => { sideTab = b.dataset.tab as 'props' | 'order'; hot.clear(); if (sideTab === 'order') loadSpots(); draw(); render(); };
+    b.onclick = () => { sideTab = b.dataset.tab as Tab; hot.clear(); if (sideTab === 'order') loadSpots(); draw(); render(); };
   });
   /** The saved spots live in SnorbCut (on the ShopBot laptop); ask for their names when the tab opens. */
   async function loadSpots() {
@@ -761,10 +848,11 @@ export function mount(root: HTMLElement, studio: Studio) {
     const stageList = run.filter((r) => r.t === 'stage');
     const nCuts = entries.filter((e) => e.t === 'cut').length;
     H('Cut Order');
-    note(`${nCuts} cut${nCuts === 1 ? '' : 's'} in ${stageList.length} stage${stageList.length === 1 ? '' : 's'}, top to bottom. Drag a row or use the arrows; click cuts to select them. ${job.seq ? 'This is your own order.' : 'This is the automatic order: holes, pockets and inside cuts first, cut-outs last.'}`);
+    note(`${nCuts} cut${nCuts === 1 ? '' : 's'} in ${stageList.length} stage${stageList.length === 1 ? '' : 's'}, top to bottom. Drag a row or use the arrows; click cuts to select them. ${job.seq ? 'This is your own order.' : 'This is the automatic order: targets first, then holes, pockets and inside cuts, cut-outs last.'}`);
+    checksBox();
     const add = document.createElement('div'); add.className = 'cm-row';
     for (const [kind, t] of [['pause', '+ Pause'], ['toolchange', '+ Tool change'], ['material', '+ Material change'], ['custom', '+ Other step']] as [StepKind, string][]) {
-      const b = document.createElement('button'); b.className = 'btn ghost sm'; b.textContent = t;
+      const b = document.createElement('button'); b.className = `btn ghost sm cm-add-${kind}`; b.textContent = t;
       b.title = 'Adds the step right after the selected cut or group (at the end of the list if nothing is selected)';
       b.onclick = () => {
         const s = newStep(kind); editStep = s.id;
@@ -854,27 +942,34 @@ export function mount(root: HTMLElement, studio: Studio) {
     };
     us.forEach((u, ui) => {
       const first = entries[u.start];
-      const g = u.gid ? groups().find((x) => x.id === u.gid) : undefined;
+      const g = u.gid ? allGroups().find((x) => x.id === u.gid) : undefined;
       if (g && first.t === 'cut') {
         // a group: one row; its cuts show underneath when it is opened
         const inner = entries.slice(u.start, u.start + u.len);
         const cuts = inner.filter((x): x is Entry & { t: 'cut' } => x.t === 'cut');
         const keys = cuts.map((x) => x.cut.key);
-        const open = openGroups.has(g.id);
+        const open = isLayerGroup(g.id) ? !openGroups.has(g.id) : openGroups.has(g.id);
         const h0 = stageHead(first); if (h0) list.appendChild(h0);
-        const row = document.createElement('div'); row.className = 'cm-ord-row cm-ord-grp'; row.dataset.u = String(ui);
+        const layG = isLayerGroup(g.id), lay = layG ? layersOf(job).find((l) => `layer:${l.id}` === g.id) : undefined;
+        const row = document.createElement('div'); row.className = `cm-ord-row cm-ord-grp${layG ? ' cm-ord-layer' : ''}${lay?.setup ? ' cm-ord-setup' : ''}`; row.dataset.u = String(ui);
         if (keys.every((k) => sel.has(k))) row.classList.add('sel');
         const body = document.createElement('div'); body.className = 'cm-ord-body';
         const sub = document.createElement('span');
         const kinds = [...new Set(cuts.map((x) => GROUP_NAME[x.group]))], bits = [...new Set(cuts.map((x) => x.cut.bit.name))];
-        sub.textContent = `${cuts.length} cut${cuts.length === 1 ? '' : 's'} · ${kinds.length === 1 ? kinds[0] : 'mixed'} · ${bits.length === 1 ? bits[0] : `${bits.length} bits (tool change inside)`}`;
+        sub.textContent = `${lay ? 'Layer · ' : ''}${cuts.length} cut${cuts.length === 1 ? '' : 's'} · ${kinds.length === 1 ? kinds[0] : 'mixed'} · ${bits.length === 1 ? bits[0] : `${bits.length} bits (tool change inside)`}`;
         if (nameGroup === g.id) {
           const inp = document.createElement('input'); inp.className = 'cm-input'; inp.value = g.name; inp.spellcheck = false;
-          const done = () => { const v = inp.value.trim(); nameGroup = ''; if (v && v !== g.name) change((j) => { j.groups = (j.groups || []).map((x) => (x.id === g.id ? { ...x, name: v } : x)); }); else render(); };
+          const done = () => {
+            const v = inp.value.trim(); nameGroup = '';
+            if (!v || v === g.name) { render(); return; }
+            if (lay) change((j) => { const l = ensureLayers(j).find((x) => x.id === lay.id); if (l) l.name = v; });
+            else change((j) => { j.groups = (j.groups || []).map((x) => (x.id === g.id ? { ...x, name: v } : x)); });
+          };
           inp.onkeydown = (ev) => { if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = g.name; inp.blur(); } };
           inp.onblur = done; inp.onclick = (ev) => ev.stopPropagation();
           body.append(inp, sub); setTimeout(() => { inp.focus(); inp.select(); });
         } else { const t = document.createElement('b'); t.textContent = g.name; body.append(t, sub); }
+        if (lay?.setup) sub.textContent = `Setup · ${cuts.length} target${cuts.length === 1 ? '' : 's'} · ${fmt(cuts[0].cut.op.depth)} ${units} deep · ${cuts[0].cut.bit.name}`;
         const warn = cuts.find((x) => x.warn); if (warn) { const w = document.createElement('span'); w.className = 'cm-ord-warn'; w.textContent = `⚠ ${warn.warn}`; body.appendChild(w); }
         row.onmouseenter = () => { hot = new Set(keys); draw(); };
         row.onmouseleave = () => { hot.clear(); draw(); };
@@ -884,11 +979,11 @@ export function mount(root: HTMLElement, studio: Studio) {
         body.title = 'Click to select the group, double-click to open it in Properties, right-click for more';
         row.append(gripFor(row, ui), body);
         const tb = tools(row);
-        tb(open ? '▾' : '▸', open ? 'Hide the cuts in this group' : 'Show the cuts in this group', () => { if (open) openGroups.delete(g.id); else openGroups.add(g.id); render(); });
+        tb(open ? '▾' : '▸', open ? 'Hide the cuts in this group' : 'Show the cuts in this group', () => { if (openGroups.has(g.id)) openGroups.delete(g.id); else openGroups.add(g.id); render(); });
         tb('▲', 'Earlier', () => nudge(ui, -1), !canNudge(ui, -1));
         tb('▼', 'Later', () => nudge(ui, 1), !canNudge(ui, 1));
-        tb('✎', 'Rename this group', () => { nameGroup = g.id; render(); });
-        tb('Split', 'Take the group apart; the cuts stay where they are', () => doUngroup(g.id));
+        tb('✎', lay ? 'Rename this layer' : 'Rename this group', () => { nameGroup = g.id; render(); });
+        if (!lay?.setup) tb('Split', lay ? 'Let this layer\'s cuts move one by one in the order (they stay on the layer)' : 'Take the group apart; the cuts stay where they are', () => doUngroup(g.id));
         list.appendChild(row);
         const kids = document.createElement('div'); kids.className = 'cm-ord-kids';
         inner.forEach((e, n) => {
@@ -897,7 +992,7 @@ export function mount(root: HTMLElement, studio: Studio) {
             if (h) kids.appendChild(h);
             const r = document.createElement('div'); r.className = `cm-ord-row cm-ord-cut cm-ord-sub cm-g-${e.group}`;
             r.appendChild(cutBody(e, r));
-            tools(r)('✕', 'Take this cut out of the group', () => removeFromGroup([e.cut.key]));
+            tools(r)('✕', layG ? 'Split this cut out of the layer\'s block, to place it on its own' : 'Take this cut out of the group', () => removeFromGroup([e.cut.key]));
             kids.appendChild(r);
           } else { const sn = document.createElement('div'); sn.className = 'cm-ord-stage'; sn.textContent = `${e.step.name} (${describeStep(e.step)})`; kids.appendChild(sn); }
         });
@@ -907,7 +1002,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       const e = first;
       const h = stageHead(e); if (h) list.appendChild(h);
       const row = document.createElement('div');
-      row.className = `cm-ord-row ${e.t === 'cut' ? `cm-ord-cut cm-g-${e.group}` : 'cm-ord-step'}`;
+      row.className = `cm-ord-row ${e.t === 'cut' ? `cm-ord-cut cm-g-${e.group}` : `cm-ord-step cm-st-${e.step.kind}`}`;
       row.dataset.u = String(ui);
       row.appendChild(gripFor(row, ui));
       if (e.t === 'cut') row.appendChild(cutBody(e, row));
@@ -916,7 +1011,7 @@ export function mount(root: HTMLElement, studio: Studio) {
         const t = document.createElement('b'), sub = document.createElement('span');
         const s = e.step;
         t.textContent = s.name || STEP_NAME[s.kind];
-        sub.textContent = `${STEP_NAME[s.kind]}${s.auto ? ' (automatic: the bit changes here)' : ''}: ${describeStep(s)}`;
+        sub.textContent = `${STEP_NAME[s.kind]}${s.auto ? (s.kind === 'pause' ? ' (automatic: after the targets)' : ' (automatic: the bit changes here)') : ''}: ${describeStep(s)}`;
         body.append(t, sub);
         if (s.note) { const n = document.createElement('span'); n.className = 'cm-ord-note'; n.textContent = s.note; body.appendChild(n); }
         row.appendChild(body);
@@ -927,7 +1022,7 @@ export function mount(root: HTMLElement, studio: Studio) {
       if (e.t === 'step') {
         const s = e.step;
         tb(editStep === s.id ? 'Done' : 'Edit', 'What this step does', () => { editStep = editStep === s.id ? '' : s.id; render(); });
-        tb('✕', s.auto ? 'The bit changes here, so a tool change is needed' : 'Remove this step', () => reorder((l) => { l.splice(u.start, 1); }), !!s.auto);
+        tb('✕', s.auto ? (s.kind === 'pause' ? 'The screws go in here, after the targets' : 'The bit changes here, so a tool change is needed') : 'Remove this step', () => reorder((l) => { l.splice(u.start, 1); }), !!s.auto);
       }
       list.appendChild(row);
       if (e.t === 'step' && editStep === e.step.id) list.appendChild(stepEditor(e.step));
@@ -940,6 +1035,143 @@ export function mount(root: HTMLElement, studio: Studio) {
     foot.appendChild(auto);
     panel.appendChild(foot);
     note('Each stage is one G-code file. Steps happen between stages: the machine stops and waits for you at the ShopBot.');
+  }
+
+  /** The preflight list, at the top of the Cut Order once asked for. */
+  function checksBox() {
+    if (!showChecks || !plan) return;
+    const iss = preflight(job, plan, entries);
+    const box = document.createElement('div'); box.className = 'cm-checks';
+    const stops = iss.filter((i) => i.level === 'stop').length;
+    const head = document.createElement('div'); head.className = `cm-checks-h ${stops ? 'stop' : iss.length ? 'warn' : 'ok'}`;
+    head.textContent = stops ? `Preflight: ${stops} to fix before sending` : iss.length ? `Preflight: ${iss.length} thing${iss.length === 1 ? '' : 's'} to look at (can be sent)` : 'Preflight: all clear';
+    const x = document.createElement('button'); x.className = 'cm-ord-b'; x.textContent = '✕'; x.title = 'Close the preflight list'; x.onclick = () => { showChecks = false; draw(); render(); };
+    head.appendChild(x); box.appendChild(head);
+    for (const i of iss) {
+      const r = document.createElement('div'); r.className = `cm-check-i ${i.level}`;
+      r.textContent = `${i.level === 'stop' ? '⛔' : '⚠'} ${i.text}`;
+      if (i.keys.length) {
+        r.title = 'Click to select it on the sheet';
+        r.onclick = () => selectKeys(i.keys);
+        r.onmouseenter = () => { hot = new Set(i.keys); draw(); };
+        r.onmouseleave = () => { hot.clear(); draw(); };
+      }
+      box.appendChild(r);
+    }
+    panel.appendChild(box);
+  }
+  function runChecks(): Issue[] {
+    const p = plan || planJob(job);
+    return preflight(job, p, plan ? entries : sequence(job, p));
+  }
+
+  function setTool(t: 'select' | 'target') {
+    tool = t;
+    root.querySelectorAll<HTMLButtonElement>('#cm-toolbox button').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+    svg.style.cursor = t === 'target' ? 'crosshair' : 'default';
+    if (t === 'target') flash('Click on the sheet to place a target for a hold-down screw. Esc or V to stop.');
+  }
+  root.querySelectorAll<HTMLButtonElement>('#cm-toolbox button').forEach((b) => { b.onclick = () => setTool(b.dataset.tool as 'select' | 'target'); });
+
+  function removeTargets(ts: Target[]) {
+    const ids = new Set(ts.map((t) => t.id));
+    change((j) => { j.targets = (j.targets || []).filter((t) => !ids.has(t.id)); });
+    sel = new Set([...sel].filter((k) => !ts.some((t) => TK(t) === k)));
+    refresh(false);
+  }
+
+  function targetPanel(ts: Target[]) {
+    H(ts.length > 1 ? `${ts.length} targets` : `Target ${(job.targets || []).indexOf(ts[0]) + 1}`);
+    const bit = job.bits.find((b) => b.id === job.bit) || job.bits[0];
+    note(`A shallow mark drilled with the ${bit.name} (the default bit), before any cutting, to show where a hold-down screw goes. The job then pauses for the screws.`);
+    if (ts.length === 1) {
+      const t = ts[0];
+      field('X', +L(t.x).toFixed(4), units, (v) => change(() => { t.x = fromL(v); }));
+      field('Y', +L(t.y).toFixed(4), units, (v) => change(() => { t.y = fromL(v); }));
+    }
+    field('Depth', num(ts.map((t) => t.depth), L), units, (v) => change(() => { ts.forEach((t) => { t.depth = Math.max(DEPTH_MIN, Math.min(DEPTH_MAX, fromL(v))); }); }),
+      { min: 0, title: `Just a kiss of the surface: ${fmt(DEPTH_MIN)} to ${fmt(DEPTH_MAX)} ${units}` });
+    field('Keep cuts away by', +L(job.screwClear ?? SCREW_CLEAR).toFixed(4), units, (v) => change(() => { job.screwClear = fromL(v); }),
+      { min: 0, title: 'For every target: how far from the mark no cut may come (the screw head and some room). Preflight checks it.' });
+    const setups = layersOf(job).filter((l) => l.setup);
+    if (setups.length > 1) select('Layer', setups.map((l) => [l.id, l.name]), same(ts.map((t) => layerOf(job, t.layer).id)), (v) => change(() => { ts.forEach((t) => { t.layer = v; }); }));
+    const row = document.createElement('div'); row.className = 'cm-row'; panel.appendChild(row);
+    const rm = document.createElement('button'); rm.className = 'btn ghost sm'; rm.textContent = ts.length > 1 ? 'Remove these' : 'Remove'; rm.title = 'Delete'; rm.onclick = () => removeTargets(ts);
+    row.appendChild(rm);
+  }
+
+  /** Which layer the selected outlines are on. */
+  function layerPick(ks: Contour[]) {
+    const ls = layersOf(job).filter((l) => !l.setup);
+    if (ls.length < 2) return;
+    select('Layer', ls.map((l) => [l.id, l.name]), same(ks.map((k) => layerOf(job, k.layer).id)), (v) => change((j) => { ensureLayers(j); ks.forEach((k) => { k.layer = v; }); }));
+  }
+
+  // ------------------------------------------------------------ the Layers tab
+
+  function layersPanel() {
+    H('Layers');
+    note('A layer\'s cuts run together as one block in the Cut Order. Untick Cut to leave a layer out of the job (it stays on the sheet, grey). Setup layers hold targets for hold-down screws: they run first, then the job pauses.');
+    const ls = layersOf(job);
+    const count = (l: CamLayer) => l.setup
+      ? (job.targets || []).filter((t) => layerOf(job, t.layer).id === l.id).length
+      : job.placed.reduce((a, pl) => a + partOf(pl).contours.filter((c) => c.op.kind !== 'none' && layerOf(job, c.layer).id === l.id).length, 0);
+    const list = document.createElement('div'); list.className = 'cm-layers';
+    ls.forEach((l, i) => {
+      const row = document.createElement('div'); row.className = `cm-layer${l.setup ? ' setup' : ''}${l.cut ? '' : ' off'}`;
+      const eye = document.createElement('button'); eye.className = 'cm-ord-b cm-eye'; eye.textContent = l.show ? '👁' : '–'; eye.title = l.show ? 'Hide on the sheet' : 'Show on the sheet';
+      eye.onclick = () => change((j) => { const x = ensureLayers(j)[i]; x.show = !x.show; });
+      const body = document.createElement('div'); body.className = 'cm-ord-body';
+      if (nameLayer === l.id) {
+        const inp = document.createElement('input'); inp.className = 'cm-input'; inp.value = l.name; inp.spellcheck = false;
+        const done = () => { const v = inp.value.trim(); nameLayer = ''; if (v && v !== l.name) change((j) => { ensureLayers(j)[i].name = v; }); else render(); };
+        inp.onkeydown = (ev) => { if (ev.key === 'Enter') inp.blur(); if (ev.key === 'Escape') { inp.value = l.name; inp.blur(); } };
+        inp.onblur = done;
+        body.appendChild(inp); setTimeout(() => { inp.focus(); inp.select(); });
+      } else {
+        const t = document.createElement('b'); t.textContent = l.name; t.title = 'Double-click to rename';
+        t.ondblclick = () => { nameLayer = l.id; render(); };
+        body.appendChild(t);
+      }
+      const n = count(l);
+      const sub = document.createElement('span'); sub.textContent = `${l.setup ? 'Setup · ' : ''}${n} ${l.setup ? 'target' : 'cut'}${n === 1 ? '' : 's'}`;
+      body.appendChild(sub);
+      const cut = document.createElement('label'); cut.className = 'cm-check cm-layer-cut'; cut.title = 'Cut this layer (untick to leave it out of the job)';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = l.cut;
+      cb.onchange = () => change((j) => { ensureLayers(j)[i].cut = cb.checked; });
+      cut.append(cb, document.createTextNode(' Cut'));
+      const tl = document.createElement('div'); tl.className = 'cm-ord-tools';
+      const tb = (txt: string, title: string, fn: () => void, off = false) => { const b = document.createElement('button'); b.className = 'cm-ord-b'; b.textContent = txt; b.title = title; b.disabled = off; b.onclick = fn; tl.appendChild(b); };
+      tb('▲', 'Up', () => change((j) => { const a = ensureLayers(j); [a[i - 1], a[i]] = [a[i], a[i - 1]]; }), i === 0);
+      tb('▼', 'Down', () => change((j) => { const a = ensureLayers(j); [a[i + 1], a[i]] = [a[i], a[i + 1]]; }), i === ls.length - 1);
+      const ks = picked().map((x) => x.c), ts = selTargets();
+      if (!l.setup && ks.some((k) => layerOf(job, k.layer).id !== l.id)) tb('Move here', `Put the ${ks.length} selected outline${ks.length === 1 ? '' : 's'} on this layer`, () => change((j) => { ensureLayers(j); ks.forEach((k) => { k.layer = l.id; }); }));
+      if (l.setup && ts.some((t) => layerOf(job, t.layer).id !== l.id)) tb('Move here', 'Put the selected targets on this layer', () => change(() => { ts.forEach((t) => { t.layer = l.id; }); }));
+      const sameKind = ls.filter((x) => !!x.setup === !!l.setup);
+      tb('✕', l.setup ? 'Remove this setup layer and its targets' : 'Remove this layer (its outlines go to the first layer)', () => {
+        if (l.setup && n && !window.confirm(`Remove "${l.name}" and its ${n} target${n === 1 ? '' : 's'}?`)) return;
+        change((j) => {
+          const a = ensureLayers(j), rest = a.filter((x) => x.id !== l.id);
+          const to = rest.find((x) => !!x.setup === !!l.setup);
+          for (const p of j.parts) for (const c of p.contours) if (layerOf(j, c.layer).id === l.id) c.layer = to?.id;
+          j.targets = (j.targets || []).filter((t) => layerOf(j, t.layer).id !== l.id || (to && (t.layer = to.id)));
+          j.layers = rest;
+        });
+      }, !l.setup && sameKind.length < 2);
+      row.append(eye, body, cut, tl);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    const row = document.createElement('div'); row.className = 'cm-row'; panel.appendChild(row);
+    const add = (t: string, setup: boolean) => { const b = document.createElement('button'); b.className = 'btn ghost sm'; b.textContent = t; row.appendChild(b);
+      b.onclick = () => change((j) => { let k = layersOf(j).filter((x) => !!x.setup === setup).length + 1; while (layersOf(j).some((x) => x.name === `${setup ? 'Setup' : 'Layer'} ${k}`)) k++; layerNamed(j, setup ? (layersOf(j).some((x) => x.setup) ? `Setup ${k}` : 'Setup') : `Layer ${k}`, setup); }); };
+    add('+ Layer', false); add('+ Setup layer', true);
+    const loose = (job.loose || []).length;
+    if (loose) {
+      note(`${loose} cut${loose === 1 ? ' is' : 's are'} split out of ${loose === 1 ? 'its' : 'their'} layer's block in the Cut Order.`);
+      button('Put them back in their layers', () => change((j) => { delete j.loose; }), 'btn ghost sm');
+    }
+    note('Targets: pick the ⊕ tool on the left of the sheet (T) and click where the screws go.');
   }
 
   function stepEditor(s: Step): HTMLElement {
@@ -1104,7 +1336,10 @@ export function mount(root: HTMLElement, studio: Studio) {
       }
     }
     if (T !== null && Math.abs(T - job.sheet.t) > 0.3) notes.unshift(`The part is ${fmt(T)} ${units} thick, the sheet ${fmt(job.sheet.t)} ${units}: pockets keep their depths, through cuts go through the sheet`);
-    place(part);
+    // SnorbCAD's layers come in as CAM layers of the same names
+    const cadNames = [...new Set(part.contours.map((c) => c.cadLayer).filter(Boolean))];
+    place(part, (j) => { for (const c of part.contours) { if (c.cadLayer) c.layer = layerNamed(j, c.cadLayer).id; delete c.cadLayer; } });
+    if (cadNames.length > 1) notes.push(`Layers: ${cadNames.join(', ')}`);
     flash(notes.length ? notes.join(' · ') : `Added ${name}: the body cuts out, holes and cuts from the top keep their depths.`);
   }
   $('#cm-add-cad').onclick = () => picker('Add a SnorbCAD part', '/studio-api/designs', 'designs', async (name) => {
@@ -1191,12 +1426,21 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (p.warnings.length) flash(p.warnings.join(' · '));
   };
 
+  $('#cm-check').onclick = () => {
+    const iss = runChecks();
+    showChecks = true; sideTab = 'order'; loadSpots(); draw(); render();
+    flash(iss.length ? `Preflight: ${iss.filter((i) => i.level === 'stop').length} to fix, ${iss.filter((i) => i.level === 'warn').length} to look at` : 'Preflight: all clear');
+  };
+
   /** The whole job, cut order and steps included, to SnorbCut. It is started at the ShopBot laptop. */
   $('#cm-send').onclick = async () => {
     const p = planJob(job);
     if (!p.cuts.length) { flash(p.warnings[0] || 'Nothing to cut yet: click an outline and pick Inside, Outside or Pocket.'); return; }
-    const off = job.placed.filter((pl) => { const [x0, y0, x1, y1] = placedBox(partOf(pl), pl); return x0 < -1e-6 || y0 < -1e-6 || x1 > job.sheet.w + 1e-6 || y1 > job.sheet.h + 1e-6; });
-    if (off.length && !window.confirm(`${off.length} part${off.length > 1 ? 's are' : ' is'} off the edge of the sheet. Send anyway?`)) return;
+    const iss = preflight(job, p, sequence(job, p));
+    const stops = iss.filter((i) => i.level === 'stop');
+    if (stops.length) { showChecks = true; sideTab = 'order'; draw(); render(); flash(`Not sent: preflight found ${stops.length} thing${stops.length === 1 ? '' : 's'} to fix first (listed in Cut Order).`); return; }
+    const warns = iss.filter((i) => i.level === 'warn');
+    if (warns.length && !window.confirm(`Preflight:\n\n${warns.map((w) => `• ${w.text}`).join('\n')}\n\nSend anyway?`)) { showChecks = true; sideTab = 'order'; draw(); render(); return; }
     const run = runList(sequence(job, p));
     const stages = run.filter((r) => r.t === 'stage').length, steps = run.length - stages;
     try {

@@ -26,7 +26,7 @@ import { openNewPartDialog, lastNewPart, type NewPart } from './newpartdialog.js
 import { takesFit, fitPlate, bodyShape, BODY_NAMES, sketchLoops } from './model.js';
 import { folderShelf, type LibItem } from './libfolders.js';
 import { popup } from './menu.js';
-import { forView, forPrint, forSave } from './layers.js';
+import { forView, forPrint, forSave, forCam } from './layers.js';
 import { LayerPanel } from './layerpanel.js';
 
 interface Studio {
@@ -1374,7 +1374,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     } finally { b.disabled = false; }
   };
 
-  $('#ds-cam').onclick = () => studio.sendToCam?.(JSON.parse(JSON.stringify(forPrint(st.p))), st.p.name || 'part');
+  $('#ds-cam').onclick = () => studio.sendToCam?.(JSON.parse(JSON.stringify(forCam(st.p))), st.p.name || 'part');
 
   function syncToolbar() {
     root.querySelectorAll<HTMLButtonElement>('#ds-tool > button[data-tool], .ds-flyout button[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === st.tool));

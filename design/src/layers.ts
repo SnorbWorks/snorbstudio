@@ -74,6 +74,13 @@ export function forPrint(p: Project): Project {
   return only(p, (f) => layerOf(p, f).print !== false);
 }
 
+/** What SnorbCAM gets: as printed, but keeping the object layers' names so its layers can follow them. */
+export function forCam(p: Project): Project {
+  const out = forPrint(p);
+  if (p.layers?.length) out.layers = p.layers.filter((l) => l.kind === 'object').map((l) => ({ ...l, images: undefined }));
+  return out;
+}
+
 /** The picture keys the layers use. */
 export function usedImages(p: Project): Set<string> {
   const out = new Set<string>();

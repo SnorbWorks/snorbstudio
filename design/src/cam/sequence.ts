@@ -2,16 +2,16 @@
 // with steps between them (pause, tool change, material change...). A run of
 // cuts between two steps is a stage: one G-code file, one bit.
 
-import { Bit, Job, SeqItem, Step, StepKind, bbox, camId, IN } from './job.js';
+import { Bit, CutGroup, Job, SeqItem, Step, StepKind, bbox, camId, IN, layerOf, layersOf } from './job.js';
 import { Cut, Plan, gcode, movesFor } from './toolpath.js';
 
 export type Entry =
   | { t: 'cut'; cut: Cut; group: Group; warn?: string; gid?: string }
   | { t: 'step'; step: Step };
 
-export type Group = 'hole' | 'pocket' | 'line' | 'inside' | 'outside';
-export const GROUP_NAME: Record<Group, string> = { hole: 'Hole', pocket: 'Pocket', line: 'On the line', inside: 'Inside cut', outside: 'Cut out' };
-const RANK: Group[] = ['hole', 'pocket', 'line', 'inside', 'outside'];
+export type Group = 'setup' | 'hole' | 'pocket' | 'line' | 'inside' | 'outside';
+export const GROUP_NAME: Record<Group, string> = { setup: 'Target', hole: 'Hole', pocket: 'Pocket', line: 'On the line', inside: 'Inside cut', outside: 'Cut out' };
+const RANK: Group[] = ['setup', 'hole', 'pocket', 'line', 'inside', 'outside'];
 
 export const STEP_NAME: Record<StepKind, string> = { pause: 'Pause', toolchange: 'Tool change', material: 'Material change', custom: 'Step' };
 
@@ -21,6 +21,7 @@ export function newStep(kind: StepKind, name?: string): Step {
 
 /** What sort of cut this is, for sorting: small closed inside cuts and pockets count as holes. */
 export function groupOf(c: Cut): Group {
+  if (c.target) return 'setup';
   if (c.outer || c.op.kind === 'outside') return 'outside';
   if (c.op.kind === 'on') return 'line';
   if (c.op.kind === 'drill') return 'hole';
@@ -43,14 +44,47 @@ export function autoOrder(job: Job, cuts: Cut[]): Cut[] {
   const outBits = new Set(cuts.filter((c) => groupOf(c) === 'outside').map((c) => c.bit.id));
   const bitRank = new Map<string, number>();
   for (const pass of [false, true]) for (const c of cuts) if (outBits.has(c.bit.id) === pass && !bitRank.has(c.bit.id)) bitRank.set(c.bit.id, bitRank.size);
+  // with more than one layer in use, layer by layer (setup layers first, then top to bottom)
+  const lr = layerRanks(job, cuts);
   const key = (c: Cut) => {
     const g = groupOf(c);
-    return [g === 'outside' ? 1 : 0, bitRank.get(c.bit.id)!, RANK.indexOf(g)];
+    return [lr(c), g === 'outside' ? 1 : 0, bitRank.get(c.bit.id)!, RANK.indexOf(g)];
   };
   return cuts.map((c, i) => ({ c, i, k: key(c) }))
-    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2] || a.i - b.i)
+    .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2] || a.k[3] - b.k[3] || a.i - b.i)
     .map((x) => x.c);
 }
+
+/** Each cut's place by layer: setup layers first, then the rest top to bottom (0 for all when only one layer is used). */
+function layerRanks(job: Job, cuts: Cut[]): (c: Cut) => number {
+  const used = new Set(cuts.map((c) => layerOf(job, c.layer).id));
+  if (used.size < 2) return () => 0;
+  const ls = layersOf(job);
+  const rank = new Map(ls.map((l, i) => [l.id, (l.setup ? 0 : ls.length) + i]));
+  return (c) => rank.get(layerOf(job, c.layer).id) ?? 0;
+}
+
+/**
+ * The groups in the Cut Order: the owner's own, then one per layer (when more
+ * than one layer has cuts) holding that layer's other cuts, except any split
+ * out of it on purpose. A layer's group id is "layer:" + its id.
+ */
+export function cutGroups(job: Job, cuts: Cut[]): CutGroup[] {
+  const own = job.groups || [];
+  const used = new Set(cuts.map((c) => layerOf(job, c.layer).id));
+  if (used.size < 2) return own;
+  const taken = new Set(own.flatMap((g) => g.cuts)), loose = new Set(job.loose || []);
+  const out = [...own];
+  for (const l of layersOf(job)) {
+    const keys = cuts.filter((c) => layerOf(job, c.layer).id === l.id && !taken.has(c.key) && !loose.has(c.key)).map((c) => c.key);
+    if (keys.length) out.push({ id: `layer:${l.id}`, name: l.name, cuts: keys });
+  }
+  return out;
+}
+
+/** The pause put after the setup layer: the targets are drilled, now the screws go in. */
+export const SETUP_PAUSE = 'auto-setup';
+const setupPause = (): Step => ({ id: SETUP_PAUSE, kind: 'pause', name: 'Screw the sheet down', note: 'Drive a screw at each target, then press Continue.', goto: '', rezero: false, auto: true });
 
 const autoToolChange = (bit: Bit): Step => ({ id: `auto-${bit.id}`, kind: 'toolchange', name: `Change to the ${bit.name}`, note: '', goto: '', rezero: true, auto: true });
 
@@ -72,6 +106,7 @@ export function sequence(job: Job, plan: Plan): Entry[] {
     // cuts added since the order was arranged: inside work goes before the first cut-out, cut-outs at the end
     const fresh = autoOrder(job, plan.cuts.filter((c) => !used.has(c.key)));
     for (const c of fresh) {
+      if (c.setup) { const lastSetup = raw.map((r) => 'cut' in r && !!r.cut.setup).lastIndexOf(true); raw.splice(lastSetup + 1, 0, { cut: c }); continue; }   // targets go with the other setup work, first
       const firstOut = raw.findIndex((r) => 'cut' in r && groupOf(r.cut) === 'outside');
       if (groupOf(c) !== 'outside' && firstOut >= 0) raw.splice(firstOut, 0, { cut: c });
       else raw.push({ cut: c });
@@ -80,7 +115,7 @@ export function sequence(job: Job, plan: Plan): Entry[] {
 
   // a group stays together: its cuts gather where the first of them stands
   const gidOf = new Map<string, string>();
-  for (const g of job.groups || []) for (const k of g.cuts) if (!gidOf.has(k)) gidOf.set(k, g.id);
+  for (const g of cutGroups(job, plan.cuts)) for (const k of g.cuts) if (!gidOf.has(k)) gidOf.set(k, g.id);
   if (gidOf.size) {
     const seen = new Set<string>(), pulled: typeof raw = [];
     for (const r of raw) {
@@ -116,6 +151,19 @@ export function sequence(job: Job, plan: Plan): Entry[] {
   }
   // steps left at the very start or end with nothing to do
   while (out.length && out[0].t === 'step' && out[0].step.auto) out.shift();
+
+  // after the setup work (targets), a pause to put the screws in, unless one is there already
+  for (let i = out.length - 1; i >= 0; i--) {
+    const e = out[i];
+    if (e.t !== 'cut' || !e.cut.setup) continue;
+    let j = i + 1;
+    while (j < out.length && out[j].t === 'step' && (out[j] as { step: Step }).step.auto) j++;
+    const next = out[j];
+    if (next && next.t === 'cut' && next.cut.setup) continue;               // more setup work follows
+    if (out.slice(i + 1, j + 1).some((x) => x && x.t === 'step' && x.step.kind === 'pause')) continue;
+    const kept = job.seq?.find((it): it is { step: Step } => 'step' in it && it.step.id === SETUP_PAUSE);
+    out.splice(i + 1, 0, { t: 'step', step: kept ? { ...kept.step, auto: true } : setupPause() });
+  }
 
   // a part cut free before its inside work is finished will move
   const freed = new Set<string>();
