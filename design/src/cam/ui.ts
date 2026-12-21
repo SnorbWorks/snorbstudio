@@ -1,7 +1,7 @@
 // SnorbCAM: the tab. A sheet of material with parts laid on it; click an
 // outline to say how it's cut; the bit's paths show on the sheet as you go;
 // Export writes the ShopBot G-code (one file per bit).
-import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, Target, SCREW_CLEAR, TARGET_DEPTH, ensureLayers, layerColor, layerNamed, layerOf, layersOf, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt } from './job.js';
+import { Bit, CamLayer, Contour, CutGroup, IN, Job, Op, OpKind, P2, Part, Placed, Step, StepKind, Target, SCREW_CLEAR, TARGET_DEPTH, ensureLayers, layerColor, layerNamed, layerOf, layersOf, autoTabs, bitOf, bitOfSize, drillSpot, camId, fractionAt, newJob, partBox, placedBox, placer, pointAt, pieces, splitPlaced } from './job.js';
 import { Plan, byBit, gcode, movesFor, planJob, runTime, passWords } from './toolpath.js';
 import { importCad, importDxf, importSvg } from './importers.js';
 import { Issue, preflight } from './preflight.js';
@@ -71,6 +71,12 @@ export function mount(root: HTMLElement, studio: Studio) {
   let sel = new Set<string>();
   const K = (plId: string, cId: string) => `${plId}:${cId}`;
   const selAll = (pl: Placed) => new Set(partOf(pl).contours.map((c) => K(pl.id, c.id)));
+  /** The placed parts with something selected (plus the one picked last). */
+  const selPls = (): Placed[] => {
+    const ids = new Set<string>([...sel].filter((k) => !k.startsWith('setup:')).map((k) => k.split(':')[0]));
+    if (selPlaced) ids.add(selPlaced);
+    return job.placed.filter((q) => ids.has(q.id));
+  };
   let openGroups = new Set<string>();   // groups shown opened in the Cut Order (layers: shown closed)
   let nameGroup = '';                   // the group being renamed
   let plan: Plan | null = null;
@@ -171,11 +177,12 @@ export function mount(root: HTMLElement, studio: Studio) {
       }
     }
     drawTargets(g);
+    const boxed = new Set(selPls().map((q) => q.id));
     for (const pl of job.placed) {
       const part = partOf(pl);
       if (!part) continue;
       const T = placer(part, pl);
-      const isSel = pl.id === selPlaced;
+      const isSel = pl.id === selPlaced || boxed.has(pl.id);
       const pg = el('g', { class: `cm-part${isSel ? ' sel' : ''}` }, g);
       const [x0, y0, x1, y1] = placedBox(part, pl);
       if (isSel) el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, class: 'cm-box' }, pg);
@@ -269,17 +276,24 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   type Drag =
     | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number }
-    | { kind: 'move'; at: P2; pl: string; x: number; y: number; moved: boolean; snap: string }
+    | { kind: 'move'; at: P2; pl: string; x: number; y: number; moved: boolean; snap: string; all: { id: string; x: number; y: number; t?: boolean }[] }
+    | { kind: 'box'; at: P2; to: P2; add: boolean; base: Set<string> }
     | { kind: 'tab'; pl: string; k: string; i: number; snap: string }
     | { kind: 'target'; id: string; at: P2; x: number; y: number; moved: boolean; snap: string };
   const snapAt = (v: number, free: boolean) => { const q = free ? 0.01 : units === 'in' ? IN / 16 : 1; return Math.round(v / q) * q; };
   let drag: Drag | null = null;
+  let space = false;   // Space held: drag pans
+  /** Everything selected moves together: the parts and the targets. */
+  const moving = (grab: Placed) => {
+    const pls = selPls(); if (!pls.includes(grab)) pls.push(grab);
+    return [...pls.map((q) => ({ id: q.id, x: q.x, y: q.y })), ...selTargets().map((t) => ({ id: t.id, x: t.x, y: t.y, t: true }))];
+  };
 
   svg.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.button !== 1) return;
     svg.setPointerCapture(e.pointerId);
     const p = toSheet(e);
-    if (e.button === 1 || e.altKey && !e.shiftKey) { drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
+    if (e.button === 1 || space || e.altKey && !e.shiftKey) { drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
     if (tool === 'target') {
       const t: Target = { id: camId('t'), x: snapAt(p[0], e.altKey), y: snapAt(p[1], e.altKey), depth: TARGET_DEPTH, layer: '' };
       change((j) => { t.layer = targetLayer(j).id; (j.targets ||= []).push(t); });
@@ -305,19 +319,24 @@ export function mount(root: HTMLElement, studio: Studio) {
       if (e.shiftKey || e.metaKey) { if (sel.has(k)) sel.delete(k); else sel.add(k); selPlaced = h.pl.id; }
       else if (!sel.has(k)) { selPlaced = h.pl.id; sel = new Set([k]); }
       else selPlaced = h.pl.id;
-      drag = { kind: 'move', at: p, pl: h.pl.id, x: h.pl.x, y: h.pl.y, moved: false, snap: JSON.stringify(job) };
+      drag = { kind: 'move', at: p, pl: h.pl.id, x: h.pl.x, y: h.pl.y, moved: false, snap: JSON.stringify(job), all: moving(h.pl) };
       refresh(false);
       return;
     }
     const pl = hitPart(p);
     if (pl) {
-      selPlaced = pl.id; sel = selAll(pl);
-      drag = { kind: 'move', at: p, pl: pl.id, x: pl.x, y: pl.y, moved: false, snap: JSON.stringify(job) };
+      const already = selPls().includes(pl);
+      if (e.shiftKey || e.metaKey) { const ks = selAll(pl); if (already) ks.forEach((k) => sel.delete(k)); else ks.forEach((k) => sel.add(k)); }
+      else if (!already) sel = selAll(pl);
+      selPlaced = pl.id;
+      drag = { kind: 'move', at: p, pl: pl.id, x: pl.x, y: pl.y, moved: false, snap: JSON.stringify(job), all: moving(pl) };
       refresh(false);
       return;
     }
-    selPlaced = null; sel.clear();
-    drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+    // empty sheet: drag a box to select what it touches (Shift adds); Space-drag or the middle button pans
+    const add = e.shiftKey || e.metaKey;
+    if (!add) { selPlaced = null; sel.clear(); }
+    drag = { kind: 'box', at: p, to: p, add, base: new Set(sel) };
     refresh(false);
   });
 
@@ -337,12 +356,30 @@ export function mount(root: HTMLElement, studio: Studio) {
       const dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) * pxPerMm() < 3) return;
       drag.moved = true;
-      const pl = job.placed.find((q) => q.id === (drag as any).pl)!;
       const snap = e.altKey ? 0.01 : units === 'in' ? IN / 16 : 1;
-      pl.x = Math.round((drag.x + dx) / snap) * snap;
-      pl.y = Math.round((drag.y + dy) / snap) * snap;
+      // the grabbed part snaps; everything else moves by the same amount
+      const sx = Math.round((drag.x + dx) / snap) * snap - drag.x, sy = Math.round((drag.y + dy) / snap) * snap - drag.y;
+      for (const m of drag.all) {
+        const o = m.t ? (job.targets || []).find((t) => t.id === m.id) : job.placed.find((q) => q.id === m.id);
+        if (o) { o.x = m.x + sx; o.y = m.y + sy; }
+      }
       plan = null;
       draw();
+    } else if (drag.kind === 'box') {
+      drag.to = p;
+      const x0 = Math.min(drag.at[0], p[0]), x1 = Math.max(drag.at[0], p[0]), y0 = Math.min(drag.at[1], p[1]), y1 = Math.max(drag.at[1], p[1]);
+      const next = new Set(drag.add ? drag.base : []);
+      for (const pl of job.placed) {
+        const part = partOf(pl), T = placer(part, pl);
+        const touches = part.contours.some((c) => layerOf(job, c.layer).show && c.pts.map(T).some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1));
+        if (touches) selAll(pl).forEach((k) => next.add(k));
+      }
+      for (const t of job.targets || []) if (layerOf(job, t.layer).show && t.x >= x0 && t.x <= x1 && t.y >= y0 && t.y <= y1) next.add(TK(t));
+      sel = next;
+      const one = selPls(); selPlaced = one.length ? one[one.length - 1].id : null;
+      draw();
+      const g0 = svg.querySelector('g');
+      if (g0) el('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, class: 'cm-marq' }, g0);
     } else if (drag.kind === 'target') {
       const dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) * pxPerMm() < 3) return;
@@ -363,6 +400,7 @@ export function mount(root: HTMLElement, studio: Studio) {
 
   const endDrag = () => {
     if (!drag) return;
+    if (drag.kind === 'box') { drag = null; svg.querySelector('.cm-marq')?.remove(); refresh(false); return; }
     if (((drag.kind === 'move' || drag.kind === 'target') && drag.moved) || drag.kind === 'tab') {
       undo.push(drag.snap); redo.length = 0; dirty = true; saveDraft();
       drag = null;
@@ -390,7 +428,9 @@ export function mount(root: HTMLElement, studio: Studio) {
   svg.addEventListener('wheel', (e) => {
     e.preventDefault();
     const p = toSheet(e);
-    const k = Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.002));
+    // like SnorbBurn: scroll pans, pinch (or ⌘ / Ctrl + scroll) zooms
+    if (!e.ctrlKey && !e.metaKey) { const q = 1 / pxPerMm(); view = { ...view, x: view.x + e.deltaX * q, y: view.y - e.deltaY * q }; applyView(); draw(); return; }
+    const k = Math.exp(e.deltaY * 0.01);
     const w = Math.min(Math.max(view.w * k, 20), 20000);
     const s = w / view.w;
     view = { x: p[0] - (p[0] - view.x) * s, y: p[1] - (p[1] - view.y) * s, w, h: view.h * s };
@@ -406,6 +446,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
     const mod = e.metaKey || e.ctrlKey;
     const pl = job.placed.find((q) => q.id === selPlaced);
+    if (e.key === ' ') { e.preventDefault(); if (!space) { space = true; svg.style.cursor = 'grab'; } return; }
     if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
     if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
     if (mod && e.key.toLowerCase() === 'd' && pl) { e.preventDefault(); duplicate(pl); return; }
@@ -422,10 +463,11 @@ export function mount(root: HTMLElement, studio: Studio) {
     if (e.key === 'r') { change(() => { pl.rot = ((pl.rot + (e.shiftKey ? -90 : 90)) % 360 + 360) % 360; }); return; }
     const step = (e.shiftKey ? 10 : 1) * (units === 'in' ? IN / 16 : 1);
     const mv: Record<string, P2> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
-    if (mv[e.key]) { e.preventDefault(); change(() => { pl.x += mv[e.key][0]; pl.y += mv[e.key][1]; }); }
+    if (mv[e.key]) { e.preventDefault(); const all = selPls(); change(() => { for (const q of all) { q.x += mv[e.key][0]; q.y += mv[e.key][1]; } }); }
     if (e.key === 'Escape') { selPlaced = null; sel.clear(); refresh(false); }
   };
   document.addEventListener('keydown', onKey);
+  document.addEventListener('keyup', (e) => { if (e.key === ' ' && space) { space = false; svg.style.cursor = ''; } });
 
   function doUndo() { const s = undo.pop(); if (!s) return; redo.push(JSON.stringify(job)); job = JSON.parse(s); dirty = true; saveDraft(); refresh(); }
   function doRedo() { const s = redo.pop(); if (!s) return; undo.push(JSON.stringify(job)); job = JSON.parse(s); dirty = true; saveDraft(); refresh(); }
@@ -444,8 +486,11 @@ export function mount(root: HTMLElement, studio: Studio) {
       else { x = gap; y = Math.max(...boxes.map((b) => b[3])) + gap; }
     }
     const pl: Placed = { id: camId('pl'), part: part.id, x, y, rot: 0 };
-    change((j) => { also?.(j); j.parts.push(part); j.placed.push(pl); });
-    selPlaced = pl.id; sel = selAll(pl);
+    let made: string[] = [];
+    // a file holding several pieces comes in as separate pieces, so each can be moved on its own
+    change((j) => { also?.(j); j.parts.push(part); j.placed.push(pl); made = splitPlaced(j, pl.id); });
+    const mine = made.length ? job.placed.filter((q) => made.includes(q.id)) : [pl];
+    selPlaced = mine[mine.length - 1].id; sel = new Set(mine.flatMap((q) => [...selAll(q)]));
     if (w > job.sheet.w || h > job.sheet.h) flash(`${part.name} is bigger than the sheet`);
     refresh(false);
   }
@@ -455,6 +500,17 @@ export function mount(root: HTMLElement, studio: Studio) {
     const np: Placed = { ...pl, id: camId('pl'), x: pl.x + (x1 - x0) + (units === 'in' ? IN / 4 : 6) };
     change((j) => { j.placed.push(np); });
     selPlaced = np.id; sel = selAll(np);
+    refresh(false);
+  }
+
+  /** Split the selected parts (or all) into their separate pieces, each staying where it is. */
+  function splitSel(all = false) {
+    const pls = all || !selPls().length ? job.placed.slice() : selPls();
+    let made: string[] = [];
+    change((j) => { for (const q of pls) made.push(...splitPlaced(j, q.id)); });
+    if (!made.length) { flash('Nothing to split: each part is already one piece.'); return; }
+    sel = new Set(job.placed.filter((q) => made.includes(q.id)).flatMap((q) => [...selAll(q)])); selPlaced = made[made.length - 1];
+    flash(`Split into ${made.length} pieces: drag them around, or drag a box round several to move them together.`);
     refresh(false);
   }
 
@@ -784,6 +840,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     b('Turn 90°', () => change(() => { pl.rot = (pl.rot + 90) % 360; }), 'R');
     b('Duplicate', () => duplicate(pl), '⌘D');
     b('Remove', () => removePlaced(pl), 'Delete');
+    if (pieces(part.contours).length > 1) b('Split into pieces', () => splitSel(), 'Each separate piece becomes its own part, so it can be moved on its own');
     if (part.contours.some((c) => !sel.has(K(pl.id, c.id)))) {
       const a = document.createElement('button'); a.className = 'btn ghost sm'; a.textContent = 'Select every outline';
       a.onclick = () => { sel = selAll(pl); refresh(false); };
@@ -1545,6 +1602,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     popup(root, $('#cm-medit'), [
       ['Undo', `${mod}Z`, doUndo, !undo.length], ['Redo', `⇧${mod}Z`, doRedo, !redo.length], null,
       ['Duplicate part', `${mod}D`, () => pl && duplicate(pl), !pl],
+      ['Split into pieces', 'each piece moves on its own', () => splitSel(), !job.placed.length],
       ['Delete', '⌫', deleteSel, none], null,
       ['Select all', `${mod}A`, selectAll, !job.placed.length && !job.targets?.length], null,
       ['Group', `${mod}G`, doGroup, !picked().length], ['Split group', `⇧${mod}G`, () => doUngroup(), !selGroups().length],

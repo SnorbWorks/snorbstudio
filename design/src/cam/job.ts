@@ -308,3 +308,52 @@ export function autoTabs(pts: P2[], n: number): number[] {
   const k = Math.max(2, Math.min(n, Math.floor(L / 150)));
   return Array.from({ length: k }, (_, i) => +((i + 0.5) / k).toFixed(4));
 }
+
+/**
+ * The separate pieces in a part: each outline that cuts a piece free (outermost, or an island sitting in another
+ * piece's hole), with the holes, pockets and lines inside it. Lists of contour indexes, in the part's order.
+ */
+export function pieces(contours: Contour[]): number[][] {
+  const parent = nesting(contours);
+  const depth = (i: number): number => (parent[i] < 0 ? 0 : 1 + depth(parent[i]));
+  const root = (i: number): number => {
+    if (!contours[i].closed) return parent[i] < 0 ? i : root(parent[i]);
+    return depth(i) % 2 === 0 ? i : root(parent[i]);
+  };
+  const by = new Map<number, number[]>();
+  contours.forEach((_, i) => { const r = root(i); if (!by.has(r)) by.set(r, []); by.get(r)!.push(i); });
+  return [...by.values()];
+}
+
+/**
+ * Splits a placed part into one placed part per piece, each staying exactly where it was, so pieces can be
+ * moved on their own. Cut order, groups and split-out cuts follow (outline ids are kept). Copies of the same part
+ * elsewhere on the sheet are left as they are. Returns the new placed ids ([] when there is only one piece).
+ */
+export function splitPlaced(job: Job, placedId: string): string[] {
+  const pl = job.placed.find((q) => q.id === placedId);
+  const part = pl && job.parts.find((p) => p.id === pl.part);
+  if (!pl || !part) return [];
+  const groups = pieces(part.contours);
+  if (groups.length < 2) return [];
+  const T = placer(part, pl);
+  const remap = new Map<string, string>();
+  const made: Placed[] = [], newParts: Part[] = [];
+  groups.forEach((idx, n) => {
+    const cs: Contour[] = idx.map((i) => JSON.parse(JSON.stringify(part.contours[i])));
+    const np: Part = { id: camId('p'), name: `${part.name} ${n + 1}`, source: part.source, contours: cs };
+    const [x0, y0] = bbox(cs.map((c) => c.pts.map(T)));
+    const q: Placed = { id: camId('pl'), part: np.id, x: x0, y: y0, rot: pl.rot };
+    for (const c of cs) remap.set(`${pl.id}:${c.id}`, `${q.id}:${c.id}`);
+    newParts.push(np); made.push(q);
+  });
+  const at = job.placed.indexOf(pl);
+  job.placed.splice(at, 1, ...made);
+  if (!job.placed.some((q) => q.part === part.id)) job.parts = job.parts.filter((p) => p.id !== part.id);
+  job.parts.push(...newParts);
+  const map = (k: string) => remap.get(k) ?? k;
+  if (job.seq) job.seq = job.seq.map((s) => ('cut' in s ? { cut: map(s.cut) } : s));
+  if (job.groups) job.groups = job.groups.map((g) => ({ ...g, cuts: g.cuts.map(map) }));
+  if (job.loose) job.loose = job.loose.map(map);
+  return made.map((q) => q.id);
+}

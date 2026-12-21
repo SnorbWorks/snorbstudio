@@ -369,6 +369,16 @@ tool change blue, material green, other coral, setup cyan).
 Inside a block the cuts keep their own order (▲▼ on each, stored in
 `job.seq`). The automatic order puts layers with no cut-outs before layers
 that cut parts free, whatever the list order.
+**Pieces move on their own** (owner, 2026-12-21; `pieces`/`splitPlaced` in
+job.ts, `design/test/campieces.test.mjs`): a file holding several pieces comes
+in as one placed part per piece (each outline that cuts a piece free, islands
+in holes included, with the holes, pockets and lines inside it), each exactly
+where it was; cut order, groups and `loose` keys follow. Edit > Split into
+pieces (and a button in the part's panel) does the same for jobs made before.
+Dragging on the empty sheet draws a selection box (touching selects the whole
+piece; Shift adds); dragging any selected piece moves everything selected,
+targets too, and the arrow keys do the same. Pan: Space-drag, middle button,
+Option-drag, or two-finger scroll; pinch or ⌘-scroll zooms (as in SnorbBurn).
 **Bar like SnorbCAD / SnorbBurn** (owner, 2026-12-18): File (New job, Open,
 Close = a blank sheet, Save, Add SVG / DXF, Add SnorbCAD part, Export G-code),
 Edit, Insert (Target, layers, steps, parts), View (fit, zoom, toolpaths,

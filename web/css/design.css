@@ -764,3 +764,5 @@
 .ds-lay.has-sel, .cm-layer.has-sel { background: rgba(217,163,216,.16); border-color: rgba(217,163,216,.45); }
 .cm-layer { border-left-color: var(--lay, #f7b6c8) !important; }
 .cm-ord-layer { border-left-color: var(--lay, #d9a3d8) !important; } .cm-ord-kids { border-left-color: var(--lay, #d9a3d8); }
+/* SnorbCAM: drag a box to select */
+.cm-marq { fill: rgba(176,74,165,0.08); stroke: #b04aa5; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
