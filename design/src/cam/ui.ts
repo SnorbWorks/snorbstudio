@@ -475,7 +475,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   // ------------------------------------------------------------ parts
 
   /** Put a new part on the sheet: to the right of what's there, else above it. */
-  function place(part: Part, also?: (j: Job) => void) {
+  function place(part: Part, also?: (j: Job) => void, split = false) {
     const [px0, py0, px1, py1] = partBox(part);
     const w = px1 - px0, h = py1 - py0, gap = units === 'in' ? IN / 2 : 10;
     let x = gap, y = gap;
@@ -488,7 +488,7 @@ export function mount(root: HTMLElement, studio: Studio) {
     const pl: Placed = { id: camId('pl'), part: part.id, x, y, rot: 0 };
     let made: string[] = [];
     // a file holding several pieces comes in as separate pieces, so each can be moved on its own
-    change((j) => { also?.(j); j.parts.push(part); j.placed.push(pl); made = splitPlaced(j, pl.id); });
+    change((j) => { also?.(j); j.parts.push(part); j.placed.push(pl); if (split) made = splitPlaced(j, pl.id); });
     const mine = made.length ? job.placed.filter((q) => made.includes(q.id)) : [pl];
     selPlaced = mine[mine.length - 1].id; sel = new Set(mine.flatMap((q) => [...selAll(q)]));
     if (w > job.sheet.w || h > job.sheet.h) flash(`${part.name} is bigger than the sheet`);
@@ -1425,7 +1425,7 @@ export function mount(root: HTMLElement, studio: Studio) {
         const nm = f.name.replace(/\.[^.]+$/, '');
         const part = /\.dxf$/i.test(f.name) ? importDxf(txt, nm, units) : importSvg(txt, nm);
         for (const c of part.contours) if (c.op.kind !== 'none' && c.op.kind !== 'on') c.op.depth = job.sheet.t + 0.01 * IN;
-        place(part);
+        place(part, undefined, true);   // an SVG / DXF: each piece on its own (a SnorbCAD part stays whole)
         flash(`Added ${nm}: ${part.contours.length} outline${part.contours.length > 1 ? 's' : ''}. Outer outlines cut out, ones inside cut through: click one to change it.`);
       } catch (err: any) { flash(`Couldn't read ${f.name}: ${err.message}`); }
     }
