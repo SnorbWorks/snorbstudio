@@ -310,15 +310,18 @@ export function autoTabs(pts: P2[], n: number): number[] {
 }
 
 /**
- * The separate pieces in a part: each outline that cuts a piece free (outermost, or an island sitting in another
- * piece's hole), with the holes, pockets and lines inside it. Lists of contour indexes, in the part's order.
+ * The separate pieces in a part: each outside cut (a piece cut free, also an island sitting in another piece's
+ * hole), with the holes, pockets and lines inside it. Lists of contour indexes, in the part's order.
  */
 export function pieces(contours: Contour[]): number[][] {
   const parent = nesting(contours);
-  const depth = (i: number): number => (parent[i] < 0 ? 0 : 1 + depth(parent[i]));
+  // only an outside cut frees a piece; holes, pockets, through cuts inside pockets and lines belong to the
+  // nearest outside cut round them (none: the outermost outline round them, or themselves)
+  const frees = (i: number) => contours[i].closed && contours[i].op.kind === 'outside';
   const root = (i: number): number => {
-    if (!contours[i].closed) return parent[i] < 0 ? i : root(parent[i]);
-    return depth(i) % 2 === 0 ? i : root(parent[i]);
+    let top = i;
+    for (let k = i; k >= 0; k = parent[k]) { if (frees(k)) return k; top = k; }
+    return top;
   };
   const by = new Map<number, number[]>();
   contours.forEach((_, i) => { const r = root(i); if (!by.has(r)) by.set(r, []); by.get(r)!.push(i); });

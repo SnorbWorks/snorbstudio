@@ -371,8 +371,9 @@ Inside a block the cuts keep their own order (▲▼ on each, stored in
 that cut parts free, whatever the list order.
 **Pieces move on their own** (owner, 2026-12-21; `pieces`/`splitPlaced` in
 job.ts, `design/test/campieces.test.mjs`): a file holding several pieces comes
-in as one placed part per piece (each outline that cuts a piece free, islands
-in holes included, with the holes, pockets and lines inside it), each exactly
+in as one placed part per piece (each **outside** cut, islands in holes
+included, with everything inside it: only an outside cut frees a piece, so a
+SnorbCAD part's through cuts inside pockets stay with it), each exactly
 where it was; cut order, groups and `loose` keys follow. Edit > Split into
 pieces (and a button in the part's panel) does the same for jobs made before.
 Dragging on the empty sheet draws a selection box (touching selects the whole

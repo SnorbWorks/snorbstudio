@@ -51,3 +51,15 @@ test('one piece: nothing changes; copies of the part elsewhere keep it', () => {
   splitPlaced(k, 'pl');
   assert.ok(k.parts.some((p) => p.id === 'p') && k.placed.some((q) => q.id === 'copy'));
 });
+
+test('a through cut inside a pocket stays with its piece (a SnorbCAD part)', () => {
+  const j = newJob();
+  j.parts = [{ id: 'p', name: 'Panel', source: 'cad', contours: [
+    C('body', sq(0, 0, 200)), C('pk', sq(20, 20, 80), true, 'pocket'), C('thru', sq(40, 40, 20), true, 'inside'),
+    C('ring1', sq(120, 20, 60), true, 'inside'), C('ring2', sq(130, 30, 40), true, 'inside'),
+    C('body2', sq(300, 0, 50)),
+  ] }];
+  j.placed = [{ id: 'pl', part: 'p', x: 0, y: 0, rot: 0 }];
+  const ids = pieces(j.parts[0].contours).map((g) => g.map((i) => j.parts[0].contours[i].id));
+  assert.deepEqual(ids, [['body', 'pk', 'thru', 'ring1', 'ring2'], ['body2']]);
+});
