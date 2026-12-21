@@ -377,7 +377,7 @@ SnorbCAD part's through cuts inside pockets stay with it), each exactly
 where it was; cut order, groups and `loose` keys follow. Edit > Split into
 pieces (and a button in the part's panel) does the same for jobs made before
 and for SnorbCAD parts, which come in whole (owner, 2026-12-21: auto-splitting
-them broke a part he sent; kept as before).
+them broke a part the owner sent; kept as before).
 Dragging on the empty sheet draws a selection box (touching selects the whole
 piece; Shift adds); dragging any selected piece moves everything selected,
 targets too, and the arrow keys do the same. Pan: Space-drag, middle button,
