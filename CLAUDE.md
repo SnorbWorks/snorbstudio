@@ -446,11 +446,16 @@ library and Settings; both can watch the one bridge at once.
 - **Router** (owner, 2026-12-18): one button right under Start / Pause /
   Resume / Stop (handy while a job runs). Only output 1 matters: it arms and
   turns the router on; red while on, asks before turning on; no outputs row.
-  **SB3 turns output 1 off at the end of every file**, so a plan (bridge 1.0)
-  remembers the router was on (`planRouter`, on at Start or seen on while
-  cutting; SO,1,0 by hand clears it) and switches it back on 5 s before each
-  later stage; if it still reads off, the plan stops there. After a stop the
-  page's Start at picks the item it stopped at.
+  **SB3 turns output 1 off at the end of every file.** Bridge 1.1 (owner,
+  2026-12-21: a cut should never run without the router): **Start arms the
+  router** in Move/Cut mode (not Preview). A single job sends SO,1,1, waits
+  5 s, checks output 1 (`#ROUTER` queue item; still off = job dropped), then
+  FP. A plan sets `planRouter` at Start and switches the router on 5 s before
+  every stage, the first included (still off = plan stops there). Each step
+  switches it off (SO,1,0) and parks the head at the step's spot, so Continue
+  just runs the next stage: SB3 only ever sees separate files. New steps and
+  the automatic setup pause / tool change park at Machine Home by default.
+  After a stop the page's Start at picks the item it stopped at.
 - **STOP window** (owner, 2026-12-18; bridge 1.0): SB3 holds the mouse still
   while moving, so a red topmost STOP box (WinForms, no activate) sits under
   the pointer while `motion`; the click hook does the stopping. The start

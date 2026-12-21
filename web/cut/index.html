@@ -126,7 +126,7 @@
       <button class="stop" id="stop" disabled>Stop</button>
     </div>
     <input type="file" id="pick" accept=".sbp,.nc,.gcode,.tap" hidden>
-    <button class="router" id="router" title="Output 1: arms the router and turns it on; press again to turn it off. A plan keeps it on from stage to stage.">Router: off</button>
+    <button class="router" id="router" title="Output 1: arms the router and turns it on; press again to turn it off. Start turns it on by itself, and a plan switches it off at each step and back on for the next stage.">Router: off</button>
     <div class="row3"><button class="ghost" id="trace" disabled title="A dry run high above the sheet: the bit rises to 2 in above the material, then runs fast round the outline of the whole job, to check it sits on the sheet">Trace outline</button><button class="ghost" id="tracet" disabled hidden title="Visit each hold-down target fast, 2 in above the material, stopping a moment at each">Trace targets</button></div>
     <div class="note one" id="tracewhy" hidden></div>
     <div class="row3"><button class="ghost" id="send">Send a file</button><button class="ghost" id="jobsbtn">Jobs on ShopBot</button><button class="ghost" id="libbtn" hidden>Library</button></div>
@@ -507,7 +507,8 @@ $('stop').onclick = () => post(API + '/stop');
 $('resume').onclick = async () => { if (await needPin() && await ask('Resume the cut? Make sure the machine is clear.', { ok: 'Resume' })) post(API + '/resume', '', true); };
 $('start').onclick = async () => {
   if (!job || !await needPin()) return;
-  const where = st && st.preview ? 'SB3 is in Preview mode, so nothing will move.' : 'SB3 is in Move/Cut mode: the machine will move and the router may start.';
+  const arms = parseFloat(st.ver) >= 1.1;   // bridge 1.1 and later switch the router on before the cut
+  const where = st && st.preview ? 'SB3 is in Preview mode, so nothing will move.' : arms ? 'The router turns on by itself and gets 5 seconds to spin up, then the cut starts.' : 'SB3 is in Move/Cut mode: the machine will move and the router may start.';
   const zw = ' It will cut from ' + (st.zeroIs === 'project' ? 'Project Home' : st.zeroIs === 'machine' ? 'Machine Home' : 'wherever X and Y were last zeroed') + '.' + (st.zz === 'sensors' ? '' : ' Note: Z is ' + ZTXT[st.zz || ''] + '.');
   const what = st.plan ? 'the plan ' + st.plan.name + (planFrom ? ' from item ' + (planFrom + 1) : '') : (st.job || 'the job');
   if (await ask('Start ' + what + '? ' + where + zw, { ok: 'Start' })) { finished = false; post(API + '/run?from=' + (st.plan ? planFrom : 0) + '&safe=' + encodeURIComponent(S.safe), '', true); }
@@ -630,7 +631,7 @@ function renderPlan(s) {
       if (!await needPin()) return;
       if (it.rezero && !p.zeroed && !await ask('Z has not been zeroed again since this step began. Carry on anyway?', { ok: 'Carry on' })) return;
       const nextStage = p.items.slice(p.at + 1).some(x => x.t === 'stage');
-      if (!await ask('Carry on with the plan? ' + (p.router && nextStage ? 'The router turns back on, then the next stage starts.' : 'The machine will start the next stage.') + ' Check the table is clear.', { ok: 'Continue' })) return;
+      if (!await ask('Carry on with the plan? ' + (p.router && nextStage ? 'The router turns back on, then the next stage starts.' : nextStage ? 'The machine will start the next stage.' : 'The plan will finish.') + ' Check the table is clear.', { ok: 'Continue' })) return;
       finished = false; post(API + '/plan?do=continue', '', true);
     }, !s.local || busy));
     sb.appendChild(row); box.appendChild(sb);

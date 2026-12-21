@@ -16,7 +16,7 @@ const RANK: Group[] = ['setup', 'hole', 'pocket', 'line', 'inside', 'outside'];
 export const STEP_NAME: Record<StepKind, string> = { pause: 'Pause', toolchange: 'Tool change', material: 'Material change', custom: 'Step' };
 
 export function newStep(kind: StepKind, name?: string): Step {
-  return { id: camId('s'), kind, name: name || STEP_NAME[kind], note: '', goto: '', rezero: kind === 'toolchange' };
+  return { id: camId('s'), kind, name: name || STEP_NAME[kind], note: '', goto: 'machine', rezero: kind === 'toolchange' };
 }
 
 /** What sort of cut this is, for sorting: small closed inside cuts and pockets count as holes. */
@@ -83,9 +83,9 @@ export function cutGroups(job: Job, cuts: Cut[]): CutGroup[] {
 
 /** The pause put after the setup layer: the targets are drilled, now the screws go in. */
 export const SETUP_PAUSE = 'auto-setup';
-const setupPause = (): Step => ({ id: SETUP_PAUSE, kind: 'pause', name: 'Screw the sheet down', note: 'Drive a screw at each target, then press Continue.', goto: '', rezero: false, auto: true });
+const setupPause = (): Step => ({ id: SETUP_PAUSE, kind: 'pause', name: 'Screw the sheet down', note: 'Drive a screw at each target, then press Continue.', goto: 'machine', rezero: false, auto: true });
 
-const autoToolChange = (bit: Bit): Step => ({ id: `auto-${bit.id}`, kind: 'toolchange', name: `Change to the ${bit.name}`, note: '', goto: '', rezero: true, auto: true });
+const autoToolChange = (bit: Bit): Step => ({ id: `auto-${bit.id}`, kind: 'toolchange', name: `Change to the ${bit.name}`, note: '', goto: 'machine', rezero: true, auto: true });
 
 /**
  * The job's cut order: the owner's arrangement (job.seq) if there is one,
