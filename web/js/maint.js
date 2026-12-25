@@ -2,7 +2,7 @@
 // calibration (Z offset, PID, mesh), calibration prints, config editor,
 // logs and Pi power.
 
-import { mr, printerKey } from './moonraker.js';
+import { mr, printerKey, printerList } from './moonraker.js';
 import { $, el, toast, attempt, confirmBox, fmtBytes, fmtDuration, fmtDate } from './ui.js';
 import { BED } from './viewer.js';
 import * as fil from './filaments.js';
@@ -15,6 +15,7 @@ export function initMaint(theApp) {
   $('#mainsail-link').href = `http://${location.hostname}:8080/`;
   $('#fw-restart').onclick = restartFirmware;
   initFeed();
+  initCameraPick();
   $('#svc-restart').onclick = restartService;
   $('#mesh-run').onclick = runMesh;
   $('#knob-check').onclick = runQuick;
@@ -143,6 +144,30 @@ async function initFeed() {
     const what = to === 'bowden' ? 'about 5 mm for most filaments (PETG 5.5, flexible 2)' : 'under 1 mm';
     if (!await confirmBox('Change the filament feed?', `Slices for this printer will pull filament back ${what} between moves. A retraction you typed for a filament on the Prepare page stays as you set it. Files already sliced are not changed: slice them again.`, 'Change')) { pick.value = was; return; }
     if (await fil.saveSetup('feed', to)) { was = to; toast('Saved for this printer', 'ok'); window.dispatchEvent(new CustomEvent('printer-feed-changed')); }
+    else { pick.value = was; toast('That was not saved: the Pi did not answer.', 'err', 7000); }
+  };
+}
+
+// Which USB camera watches this printer (kept on the Pi, per printer; server/cameras.py).
+async function initCameraPick() {
+  const pick = $('#cam-pick'), note = $('#cam-note');
+  let got;
+  try { got = await (await fetch('/studio-api/cameras', { cache: 'no-store' })).json(); } catch (e) { got = null; }
+  if (!got || !got.cameras) { pick.disabled = true; note.textContent = 'The helper on the Pi is not answering, so cameras cannot be listed.'; return; }
+  const id = String(mr.printerId);
+  const mine = got.printers?.[id]?.camera || '';
+  const names = Object.fromEntries((await printerList()).map((p) => [String(p.id), p.name]));
+  for (const c of got.cameras) {
+    const other = c.printer && c.printer !== id ? ` (now on ${names[c.printer] || 'printer ' + c.printer})` : '';
+    pick.append(el('option', { value: c.port }, `${c.name}, USB port ${c.port}${other}`));
+  }
+  if (mine && !got.cameras.some((c) => c.port === mine)) pick.append(el('option', { value: mine }, `USB port ${mine} (not plugged in)`));
+  pick.value = mine;
+  if (!got.cameras.length) note.textContent = 'No USB camera is plugged into the Pi. Plug one in, then reload this page.';
+  let was = pick.value;
+  pick.onchange = async () => {
+    const to = pick.value;
+    if (await fil.saveSetup('camera', to || null)) { was = to; toast(to ? 'Camera picked for this printer' : 'Camera removed from this printer', 'ok'); }
     else { pick.value = was; toast('That was not saved: the Pi did not answer.', 'err', 7000); }
   };
 }

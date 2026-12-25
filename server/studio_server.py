@@ -36,6 +36,8 @@ Listens on 127.0.0.1:8091; nginx exposes it as /studio-api/.
   DELETE /studio-api/calibration/size/<material>
   POST   /studio-api/calibration/size_test {"material"}: slice the test plate
   GET/PUT /studio-api/settings            {"apps": {id: shown?}}: the gear's choice of apps
+  GET    /studio-api/cameras              cameras plugged in + which printer has which
+                                          (a printer's camera is "camera" in printer-settings)
 """
 import base64
 import json
@@ -53,6 +55,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import sizecal
 import slicelimit
+import cameras
 import updater
 
 HOME = os.path.expanduser("~")
@@ -153,6 +156,7 @@ def size_cal_all(printer_id):
 #           retraction) or "bowden" (motor on the frame, through a tube: long)
 #   print   what the Prepare page had chosen last (quality, filament, ...)
 #   edits   the owner's changes to filament presets on this printer
+#   camera  the USB port of the camera watching it ("1.2"), see cameras.py
 PRINTER_SETTINGS = os.path.join(HOME, "printer_data", "studio_printer_settings.json")
 FEEDS = ("direct", "bowden")
 printer_settings_lock = threading.Lock()
@@ -174,7 +178,30 @@ def printer_settings(printer_id=None):
     for k in ("print", "edits"):
         if isinstance(got.get(k), dict):
             out[k] = got[k]
+    if isinstance(got.get("camera"), str) and cameras.GOOD_PORT.match(got["camera"]):
+        out["camera"] = got["camera"]
     return out
+
+
+def wanted_cameras():
+    """{printer id: usb port} for every printer with a camera picked."""
+    out = {}
+    for p in printers():
+        port = printer_settings(p["id"]).get("camera")
+        if port:
+            out[str(p["id"])] = port
+    return out
+
+
+def camera_list():
+    has = wanted_cameras()
+    by_port = {port: pid for pid, port in has.items()}
+    return {
+        "cameras": [{"port": c["port"], "name": c["name"], "printer": by_port.get(c["port"])}
+                    for c in cameras.find()],
+        "printers": {str(p["id"]): {"camera": has.get(str(p["id"])),
+                                    "live": CAMERAS.live(p["id"])} for p in printers()},
+    }
 
 
 def save_printer_settings(printer_id, patch):
@@ -191,6 +218,18 @@ def save_printer_settings(printer_id, patch):
             if patch["feed"] not in FEEDS:
                 raise ValueError("unknown feed")
             cur["feed"] = patch["feed"]
+        if "camera" in patch:
+            cam = patch["camera"] or None
+            if cam is not None and not (isinstance(cam, str) and cameras.GOOD_PORT.match(cam)):
+                raise ValueError("bad camera")
+            if cam is None:
+                cur.pop("camera", None)
+            else:
+                # one camera watches one printer: it moves off any other
+                for other in data.values():
+                    if isinstance(other, dict) and other.get("camera") == cam:
+                        other.pop("camera")
+                cur["camera"] = cam
         for k in ("print", "edits"):
             if k in patch:
                 if not isinstance(patch[k], dict) or len(json.dumps(patch[k])) > 20000:
@@ -479,6 +518,7 @@ def slicing():
 
 
 UPDATER = updater.Updater(slicing)
+CAMERAS = cameras.Keeper(wanted_cameras)
 
 
 def safe_name(name, exts=None):
@@ -782,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not folders_dir(parts[1]):
                     return self.error("not found", 404)
                 return self.send_json(read_folders(parts[1]))
+            if parts == ["cameras"]:
+                return self.send_json(camera_list())
             if parts == ["printers"]:
                 return self.send_json([{k: p.get(k) for k in ("id", "name", "prefix", "color")}
                                        for p in printers()])
@@ -1186,6 +1228,7 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 8091), Handler)
     srv.slicer_version = slicer_version()
     UPDATER.start()
+    CAMERAS.start()
     print("SnorbStudio server on 127.0.0.1:8091, slicer:",
           srv.slicer_version, flush=True)
     srv.serve_forever()

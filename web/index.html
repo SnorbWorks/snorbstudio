@@ -284,6 +284,7 @@
         <button class="btn big" id="job-resume">Resume</button>
         <button class="btn big danger" id="job-cancel">Cancel print</button>
         <button class="btn ghost" id="job-3d" title="Show the toolpaths with the current layer highlighted">Watch in 3D</button>
+        <button class="btn ghost hidden" id="job-cam" title="Watch this printer through its camera">Camera</button>
       </div>
       <div class="row hidden" id="paused-fil">
         <span class="small">Paused – swap filament:</span>
@@ -440,6 +441,9 @@
         <option value="bowden">Tube: the motor is on the frame and pushes through a long tube</option>
       </select></label>
       <p class="muted small" id="feed-note">How this printer pushes filament. It sets how far every filament is pulled back between moves (retraction) when slicing for this printer.</p>
+      <div class="panel-h">Camera</div>
+      <label class="feed-pick"><select id="cam-pick"><option value="">No camera</option></select></label>
+      <p class="muted small" id="cam-note">The USB camera pointed at this printer. Its picture shows from the Camera button on the Print page.</p>
       <div class="panel-h">Z crash guard</div>
       <div class="kv" id="zguard-kv"></div>
       <p class="muted small">The spare Z switch cuts all motion if it's pressed while the printer is homing or probing. It's set to click when the nozzle is ~0.8 mm above the bed.</p>

@@ -265,6 +265,16 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
     printer's plate (an item with no place yet, `{lib}`), and the page
     switches to it with a reload; SnorbCAD keeps its open parts.
   - Tests: `python3 server/test_printers.py`.
+- **Printer cameras** (owner, 2026-12-25: a USB camera per printer, two planned):
+  `server/cameras.py`. A camera is known by its **USB port** (`/dev/v4l/by-path`,
+  "1.2"): two of the same model share a name and serial. The pick is `camera`
+  in each printer's settings (Maintenance > Printer > Camera; one camera, one
+  printer). The helper keeps one `ustreamer` per picked camera (installed by
+  `install.sh`; the camera's own MJPEG passed on, 1280x720 at 15 fps, ~1 fps
+  with nobody watching, nice 10) on 127.0.0.1:810<id>; nginx serves
+  `/camera/<id>/stream` and `/snapshot`. Print page: **Camera** next to Watch
+  in 3D (shown when the printer has one) opens it in a window; closing it ends
+  the stream. Tests: `python3 server/test_cameras.py`.
 - Not per printer yet: filament squish defaults and the model library are
   shared; SnorbCAD's "Use calibrated" hole fit reads printer 1's calibration.
 - **Slicing never starves a print** (`server/slicelimit.py`, since 2026-12-08, after a

@@ -374,3 +374,10 @@ html[data-host="office"] .gear { margin-left: auto; }
 .set-lasers { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .set-lasers-h { margin: 0 0 4px; }
 .set-app span b { display: block; }
+
+/* Printer camera window (Print page > Camera) */
+.cam-card { width: min(1000px, 96vw); }
+.cam-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cam-head h3 { margin: 0; flex: 1; }
+.cam-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; border-radius: 8px; }
+.cam-note { margin: 8px 0 0; }

@@ -67,6 +67,13 @@ apply() {
     sudo systemctl restart moonraker
   fi
 
+  # Printer cameras: ustreamer passes a USB camera's video on (server/cameras.py).
+  # A failed download only means no camera yet; the next update tries again.
+  if ! command -v ustreamer >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ustreamer >/dev/null 2>&1 ||
+      echo "install: ustreamer could not be installed (no camera for now)"
+  fi
+
   # The helper service
   if changed "$D/snorbstudio.service" /etc/systemd/system/snorbstudio.service; then
     sudo cp "$D/snorbstudio.service" /etc/systemd/system/
