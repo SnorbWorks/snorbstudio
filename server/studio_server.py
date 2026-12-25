@@ -38,6 +38,10 @@ Listens on 127.0.0.1:8091; nginx exposes it as /studio-api/.
   GET/PUT /studio-api/settings            {"apps": {id: shown?}}: the gear's choice of apps
   GET    /studio-api/cameras              cameras plugged in + which printer has which
                                           (a printer's camera is "camera" in printer-settings)
+  GET    /studio-api/timelapse/<id>       a printer's timelapse videos + what is recording
+  DELETE /studio-api/timelapse/<id>/<name.mp4>
+  GET    /studio-api/timelapse-check?printer=<id>&file=<path>   {"ready"}: was the file
+                                          sliced with the timelapse hook
 """
 import base64
 import json
@@ -56,6 +60,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import sizecal
 import slicelimit
 import cameras
+import timelapse
 import updater
 
 HOME = os.path.expanduser("~")
@@ -157,6 +162,7 @@ def size_cal_all(printer_id):
 #   print   what the Prepare page had chosen last (quality, filament, ...)
 #   edits   the owner's changes to filament presets on this printer
 #   camera  the USB port of the camera watching it ("1.2"), see cameras.py
+#   timelapse  the Start print box's last timelapse choice {"seconds", "fps", "park"}
 PRINTER_SETTINGS = os.path.join(HOME, "printer_data", "studio_printer_settings.json")
 FEEDS = ("direct", "bowden")
 printer_settings_lock = threading.Lock()
@@ -180,7 +186,49 @@ def printer_settings(printer_id=None):
             out[k] = got[k]
     if isinstance(got.get("camera"), str) and cameras.GOOD_PORT.match(got["camera"]):
         out["camera"] = got["camera"]
+    out["timelapse"] = clean_timelapse(got.get("timelapse"))
     return out
+
+
+TIMELAPSE_FPS = (10, 15, 24, 30, 60)
+
+
+def clean_timelapse(t, strict=False):
+    """{"seconds": 1..600, "fps": one of TIMELAPSE_FPS, "park": bool}; strict raises on junk."""
+    t = t if isinstance(t, dict) else {}
+    out = {"seconds": 10, "fps": 30, "park": True}
+    try:
+        if "seconds" in t:
+            sec = float(t["seconds"])
+            if not 1 <= sec <= 600:
+                raise ValueError
+            out["seconds"] = round(sec, 1)
+        if "fps" in t:
+            if int(t["fps"]) not in TIMELAPSE_FPS:
+                raise ValueError
+            out["fps"] = int(t["fps"])
+        if "park" in t:
+            out["park"] = bool(t["park"])
+    except (TypeError, ValueError):
+        if strict:
+            raise ValueError("bad timelapse")
+        return {"seconds": 10, "fps": 30, "park": True}
+    return out
+
+
+def camera_stream_port(printer_id):
+    """The ustreamer port of a printer that has a camera picked, else None."""
+    return cameras.stream_port(printer_id) if str(printer_id) in wanted_cameras() else None
+
+
+def timelapse_ready(printer_id, file):
+    """Was this G-code file sliced with the timelapse hook (TIMELAPSE_FRAME)?"""
+    root = os.path.realpath(gcodes_dir(printer_id))
+    path = os.path.realpath(os.path.join(root, file))
+    if not path.startswith(root + os.sep) or not os.path.isfile(path):
+        return False
+    with open(path, "rb") as f:
+        return b"\nTIMELAPSE_FRAME " in f.read(8 << 20)
 
 
 def wanted_cameras():
@@ -230,6 +278,8 @@ def save_printer_settings(printer_id, patch):
                     if isinstance(other, dict) and other.get("camera") == cam:
                         other.pop("camera")
                 cur["camera"] = cam
+        if "timelapse" in patch:
+            cur["timelapse"] = clean_timelapse(patch["timelapse"], strict=True)
         for k in ("print", "edits"):
             if k in patch:
                 if not isinstance(patch[k], dict) or len(json.dumps(patch[k])) > 20000:
@@ -519,6 +569,7 @@ def slicing():
 
 UPDATER = updater.Updater(slicing)
 CAMERAS = cameras.Keeper(wanted_cameras)
+TIMELAPSE = timelapse.Recorder(printers, camera_stream_port)
 
 
 def safe_name(name, exts=None):
@@ -824,6 +875,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(read_folders(parts[1]))
             if parts == ["cameras"]:
                 return self.send_json(camera_list())
+            if len(parts) == 2 and parts[0] == "timelapse":
+                if known_printer(parts[1]) != parts[1]:
+                    return self.error("unknown printer", 404)
+                return self.send_json(TIMELAPSE.status(parts[1]))
+            if parts == ["timelapse-check"]:
+                q = parse_qs(urlparse(self.path).query)
+                return self.send_json({"ready": timelapse_ready(self.asked_printer(), (q.get("file") or [""])[0])})
             if parts == ["printers"]:
                 return self.send_json([{k: p.get(k) for k in ("id", "name", "prefix", "color")}
                                        for p in printers()])
@@ -1005,6 +1063,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if len(parts) == 3 and parts[:2] == ["calibration", "size"]:
                 size_cal(self.asked_printer()).forget(unquote(parts[2]))
+                return self.send_json({"ok": True})
+            if len(parts) == 3 and parts[0] == "timelapse":
+                if known_printer(parts[1]) != parts[1]:
+                    return self.error("unknown printer", 404)
+                try:
+                    TIMELAPSE.delete(parts[1], unquote(parts[2]))
+                except FileNotFoundError:
+                    return self.error("not found", 404)
                 return self.send_json({"ok": True})
             if len(parts) == 2 and parts[0] == "models":
                 p = os.path.join(MODELS, safe_name(parts[1], MODEL_EXT))
@@ -1229,6 +1295,7 @@ def main():
     srv.slicer_version = slicer_version()
     UPDATER.start()
     CAMERAS.start()
+    TIMELAPSE.start()
     print("SnorbStudio server on 127.0.0.1:8091, slicer:",
           srv.slicer_version, flush=True)
     srv.serve_forever()

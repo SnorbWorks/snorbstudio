@@ -376,8 +376,23 @@ html[data-host="office"] .gear { margin-left: auto; }
 .set-app span b { display: block; }
 
 /* Printer camera window (Print page > Camera) */
+.cam-modal { z-index: 40; }
 .cam-card { width: min(1000px, 96vw); }
 .cam-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .cam-head h3 { margin: 0; flex: 1; }
 .cam-img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; border-radius: 8px; }
 .cam-note { margin: 8px 0 0; }
+
+/* Timelapse: the Start print box's choice and the videos list */
+.tl-choice { clear: both; border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.tl-on { font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.tl-opts { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 8px; }
+.tl-opts label { display: flex; gap: 6px; align-items: center; }
+.tl-sum { flex-basis: 100%; margin: 2px 0 0; }
+.tl-player { display: block; width: 100%; max-height: 60vh; background: #000; border-radius: 8px; margin-bottom: 10px; }
+.tl-list { display: flex; flex-direction: column; gap: 8px; }
+.tl-item { display: flex; align-items: center; gap: 10px; background: var(--card2, #33213a); border-radius: 8px; padding: 6px 8px; }
+.tl-thumb { width: 96px; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: #000; color: #fff; cursor: pointer; flex: none; }
+.tl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tl-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.tl-meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

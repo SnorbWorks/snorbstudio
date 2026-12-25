@@ -73,6 +73,11 @@ apply() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q ustreamer >/dev/null 2>&1 ||
       echo "install: ustreamer could not be installed (no camera for now)"
   fi
+  # and ffmpeg makes the timelapse videos
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends ffmpeg >/dev/null 2>&1 ||
+      echo "install: ffmpeg could not be installed (timelapse stills are kept until it is)"
+  fi
 
   # The helper service
   if changed "$D/snorbstudio.service" /etc/systemd/system/snorbstudio.service; then

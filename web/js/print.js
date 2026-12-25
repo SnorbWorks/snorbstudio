@@ -5,6 +5,7 @@
 import { mr, printerList } from './moonraker.js';
 import { $, $$, el, toast, attempt, confirmBox, fmtDuration, fmtFilament, fmtDate } from './ui.js';
 import * as fil from './filaments.js';
+import { openTimelapses } from './timelapse.js';
 
 let app;
 let meta = null, metaFile = null;
@@ -332,6 +333,8 @@ async function initCamera() {
   btn.classList.remove('hidden');
   const me = (await printerList()).find((p) => String(p.id) === id);
   btn.onclick = () => openCamera(id, me?.name || 'Printer');
+  $('#job-tl').classList.remove('hidden');
+  $('#job-tl').onclick = () => openTimelapses(id, me?.name || 'Printer');
 }
 
 function openCamera(id, name) {

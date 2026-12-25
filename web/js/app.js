@@ -10,6 +10,7 @@ import { initFiles } from './files.js';
 import { initMaint, restartFirmware, restartService } from './maint.js';
 import { initSettings } from './settings.js';
 import { initTabNext } from './tabnext.js';
+import { timelapseChoice } from './timelapse.js';
 
 const pageListeners = [];
 // Which app each page belongs to (the tabs in the bar); an app's own pages sit in a row under it.
@@ -50,8 +51,11 @@ async function startPrint(file) {
     }
     return;
   }
+  const tl = await timelapseChoice(file, meta);
+  if (tl) body.append(tl.node);
   if (!await confirmBox(printerName ? `Start printing on ${printerName}?` : 'Start printing?', body, 'Start print')) return;
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  if (tl) await tl.apply();
   const ok = await attempt(() => mr.call('printer.print.start', { filename: file }));
   if (ok !== undefined) app.show('print');
 }

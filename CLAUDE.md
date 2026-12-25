@@ -275,6 +275,29 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   `/camera/<id>/stream` and `/snapshot`. Print page: **Camera** next to Watch
   in 3D (shown when the printer has one) opens it in a window; closing it ends
   the stream. Tests: `python3 server/test_cameras.py`.
+- **Timelapse** (owner, 2026-12-25: "the printer sitting still but the part
+  growing"; chosen per print, with video length and frames per second):
+  `server/timelapse.py`, `web/js/timelapse.js`. **Every slice** calls
+  `TIMELAPSE_FRAME LAYER= TOTAL=` at each layer (`layer_gcode` in
+  `profiles/ender3.ini`); it does nothing unless the **Start print box**
+  ticked "Record a timelapse", which sends `_TIMELAPSE FRAMES=<length x fps>
+  FPS PARK RETRACT` just before starting (shown only for a printer with a
+  camera; a file sliced before the hook says to slice again). The macro works
+  out the layers between stills from the file's layer count (every layer when
+  there are fewer layers than stills, always the last). Parked: retract, hop
+  0.6, head to X/Y max - 10, settle, M400, then `_TIMELAPSE_SHOOT`, its own
+  macro so the remote call goes out after the park (an action in
+  TIMELAPSE_FRAME would fire when the macro is first read). PRINT_END and the
+  helper (on a cancel) switch it off; prints started elsewhere don't record.
+  The helper is an **agent** on each printer's `comms/moonraker.sock` (only
+  agents may register remote methods), saves the camera's still 0.25 s after
+  the call (keeping the camera at full rate while a print records), and after
+  the print makes an MP4 with ffmpeg (Pi video hardware, else libx264 on 2
+  cores; nice 19, idle I/O) **only while no printer prints**. Videos:
+  `~/printer_data/timelapse/<id>/`, served by nginx as `/timelapse/<id>/...`;
+  Print page > **Timelapses** lists, plays, downloads, deletes. The macros
+  are checked against Klipper's Jinja2 in `python3 server/test_timelapse.py`
+  (skipped where Jinja2 is missing). **Not yet run on a real print.**
 - Not per printer yet: filament squish defaults and the model library are
   shared; SnorbCAD's "Use calibrated" hole fit reads printer 1's calibration.
 - **Slicing never starves a print** (`server/slicelimit.py`, since 2026-12-08, after a
