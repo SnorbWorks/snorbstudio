@@ -586,7 +586,7 @@ run on Windows or a real laser.**
 
 ## Open items
 
-- SnorbCAD: angled faces + spheres (ROADMAP "Later"); owner feedback on recent rounds.
+- SnorbCAD: angled faces (ROADMAP "Later"; an STL opened as a part steps them, `stlpart.ts`); a sphere tool in the shapes flyout (Insert › Sphere exists); owner feedback on recent rounds.
 - Known bug: a gear whose hub diameter **equals** the tooth OD, plus a bore,
   loses most of its hub (coincident faces in `gearExtras`). Workaround: hub 0.1 mm smaller.
 - Print page **Save**: when a live Z adjustment is beyond ±0.3, offer to move

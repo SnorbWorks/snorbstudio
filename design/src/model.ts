@@ -460,6 +460,21 @@ export function revolveCrosses(f: Feature): boolean {
   return side.some((s) => s > tol) && side.some((s) => s < -tol);
 }
 
+/**
+ * A sphere of radius r centred at (cu, cv) on the view, depth d: a half circle
+ * (two quarter arcs) spun round its straight side. Resize it like any shape.
+ */
+export function sphereFeature(view: ViewName, cu: number, cv: number, d: number, r: number): Feature {
+  const sag = +(r * (1 - Math.SQRT1_2)).toFixed(6);
+  return {
+    id: newId(), type: 'poly', view, cu: cu + r / 2, cv, w: 0, h: 0, r: 0, corner: 0,
+    pts: [[-r / 2, -r], [r / 2, 0], [-r / 2, r]],
+    bulges: [sag, sag, 0],
+    d0: d, d1: d, op: 'add', through: false,
+    revolve: { at: [-r / 2, 0], dir: [0, 1], angle: 360 },
+  };
+}
+
 /** Can this shape be a teardrop? A round hole or circle drawn on a side view. */
 export const canTeardrop = (f: Feature) => (f.type === 'circle' || f.type === 'hole') && upIn(f.view) !== null;
 

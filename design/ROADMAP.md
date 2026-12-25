@@ -156,7 +156,27 @@ OpenCascade build, but its shape output (PolyHLRToShape) isn't bound.
 - Sketches (zero depth) drawn flat in the 3D preview (`sketchLoops`).
 
 ### Spheres
-Possible now with Revolve (a half circle against its centre line). Next: a
-*Sphere* shape in the shapes flyout (click the centre, drag the radius in any
-view; add for a ball or knob, cut for a ball socket or dimple), built as a
-real sphere so it stays smooth, with a *Dome* option (half a sphere on a face).
+Insert › *Sphere* (2026-12-24, `sphereFeature` in model.ts): a half circle of
+two quarter arcs revolved round its straight side, in the middle of the view
+last clicked, a third of the body across (20 mm with no body). It's an
+ordinary revolve, so it moves, scales and cuts like any shape. Still to come:
+the shapes-flyout tool (click the centre, drag the radius) and a *Dome* option
+(half a sphere on a face).
+
+### STL as an editable part (2026-12-24)
+File › *Open an STL as a part…* (also *Open a file…* with an .stl, or drop
+one on the sheet): `stlpart.ts` makes the mesh into shapes and opens it in a
+tab as a new part (saved like any other, as .snorbcad or in the library).
+Each separate body becomes either **one revolve** (round about a line along
+X, Y or Z: every ring of points the same distance out; outline as true arcs
+and straights) or **layers** along the axis with the least sloped wall, then
+the fewest layers: the cut through each layer as an outline (arcs where the
+mesh traced a true circle, Béziers when that takes fewer points, e.g. spline
+corners), holes as cuts, identical layers merged into one shape. Sloped walls
+are stepped 0.5 mm a layer (the message says how many). Hollows inside a body
+and specks under 1 mm³ are left out. Arcs only stand for short mesh edges
+(`CHORD_SAG`), so a long straight is never bowed. The owner's clip
+(plate + double ball stud, 27k triangles) came in as 9 layers + 1 revolve,
+9451 mm³ against the mesh's 9448. Not done: angled faces as real slopes
+(they're steps), round bodies about a tilted line, organic shapes (they come
+in as 0.5 mm steps).

@@ -2,7 +2,8 @@
 // solid. Studio loads this module the first time the tab is opened.
 
 import type { Feature, Project, ViewName } from './model.js';
-import { newProject, newId, isShape, findRef, profile, type P2 } from './model.js';
+import { newProject, newId, isShape, findRef, profile, sphereFeature, type P2 } from './model.js';
+import { stlToPart } from './stlpart.js';
 import { FOOTPRINTS, placeFootprint, footprintFrom, savedFootprint, type Footprint, type SavedFootprint } from './footprints.js';
 import { openSaveDialog, lastWhere } from './savedialog.js';
 import { compFootprint, copiesOf, defFromCopy, detach, differs, insertCopy, linkCopy, makeComponent, members, updateCopies, type CompDef } from './components.js';
@@ -1070,8 +1071,24 @@ export function mount(root: HTMLElement, studio: Studio) {
   }
   const pickFile = () => {
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = '.snorbcad,.json,application/json';
-    inp.onchange = () => { const f = inp.files?.[0]; if (f) openFile(f); };
+    inp.type = 'file'; inp.accept = '.snorbcad,.json,application/json,.stl';
+    inp.onchange = () => { const f = inp.files?.[0]; if (f) (/\.stl$/i.test(f.name) ? openStl(f) : openFile(f)); };
+    inp.click();
+  };
+  /** An STL made into shapes that can be edited (stlpart.ts), opened in a tab as a new part. */
+  async function openStl(file: File) {
+    try {
+      const name = file.name.replace(/\.stl$/i, '');
+      const { project, summary } = stlToPart(await file.arrayBuffer(), name);
+      await openInTab(project, null, `“${file.name}” made into a part. ${summary} Save keeps it as a SnorbCAD part.`);
+      renderTabs();
+      sheet.fit();
+    } catch (e: any) { flash(`Couldn't make “${file.name}” into a part: ${e?.message || e}`); }
+  }
+  const pickStl = () => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.stl,model/stl';
+    inp.onchange = () => { const f = inp.files?.[0]; if (f) openStl(f); };
     inp.click();
   };
   // ---------------------------------------------------------- the library
@@ -1296,6 +1313,18 @@ export function mount(root: HTMLElement, studio: Studio) {
       },
     });
   };
+  /** A sphere in the middle of the view last clicked: as big as a third of the body, or 20 mm across. */
+  const insertSphere = () => {
+    const view = st.p.views.includes(st.activeView) ? st.activeView : st.p.views[0];
+    const V = VIEWS[view], s = st.p.stock;
+    const c = V.toView([(s.min[0] + s.max[0]) / 2, (s.min[1] + s.max[1]) / 2, (s.min[2] + s.max[2]) / 2]);
+    const size = Math.min(...[0, 1, 2].map((k) => s.max[k] - s.min[k]));
+    const r = s.off || !(size > 0) ? 10 : Math.max(1, Math.round(size / 3) / 2);
+    const f = sphereFeature(view, c[0], c[1], c[2], r);
+    st.change((p) => p.features.push(f));
+    st.select([f.id]);
+    flash(`A ${+(2 * r).toFixed(2)} mm sphere on the ${V.label.toLowerCase()} view: drag or scale it like any shape. It's a half circle spun round its straight side (Revolve in Properties).`);
+  };
   const pickSvg = () => {
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = '.svg,image/svg+xml';
@@ -1307,6 +1336,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   dropTarget.addEventListener('drop', (e) => {
     const part = [...(e.dataTransfer?.files || [])].find((x) => /\.snorbcad$/i.test(x.name));
     if (part) { e.preventDefault(); e.stopPropagation(); openFile(part); return; }
+    const stl = [...(e.dataTransfer?.files || [])].find((x) => /\.stl$/i.test(x.name));
+    if (stl) { e.preventDefault(); e.stopPropagation(); openStl(stl); return; }
     const f = [...(e.dataTransfer?.files || [])].find((x) => /\.svg$/i.test(x.name) || x.type === 'image/svg+xml');
     if (!f) return;
     e.preventDefault();
@@ -1327,7 +1358,7 @@ export function mount(root: HTMLElement, studio: Studio) {
   $('#ds-mfile').onclick = () => {
     const v = st.activeView, label = VIEWS[v].label;
     popup(root, $('#ds-mfile'), [
-      ['New part', '', newPart], ['Open from the library…', '', () => libraryDialog('open')], ['Open a file…', '.snorbcad', pickFile], ['Close', '', closePart], null,
+      ['New part', '', newPart], ['Open from the library…', '', () => libraryDialog('open')], ['Open a file…', '.snorbcad or .stl', pickFile], ['Open an STL as a part…', 'editable shapes', pickStl], ['Close', '', closePart], null,
       ['Save', `${mod}S`, () => { quickSave(); }], ['Save as…', 'library, footprint, file', () => { saveAsk(); }], null,
       ['Import SVG…', 'or drop one on the sheet', pickSvg], null,
       ['Export STL', 'for any slicer', async () => download(await getSTL(), 'model/stl', fileName())],
@@ -1353,7 +1384,8 @@ export function mount(root: HTMLElement, studio: Studio) {
   };
   $('#ds-minsert').onclick = () => popup(root, $('#ds-minsert'), [
     ['Footprint or component…', 'Pi, servo, bearing, yours', () => libraryDialog('insert')],
-    ['SVG drawing…', 'its outlines as shapes', pickSvg],
+    ['SVG drawing…', 'its outlines as shapes', pickSvg], null,
+    ['Sphere', 'a ball, on the view you last clicked', insertSphere],
   ]);
   $('#ds-mview').onclick = () => popup(root, $('#ds-mview'), [
     ['Fit the sheet', 'F', () => sheet.fit()], ['Zoom in', `${mod}+`, () => sheet.zoomBy(1.5)], ['Zoom out', `${mod}−`, () => sheet.zoomBy(1 / 1.5)], ['Actual size', `${mod}1`, () => sheet.zoomBy(100 / sheet.zoomPct)], null,
