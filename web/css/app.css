@@ -396,3 +396,7 @@ html[data-host="office"] .gear { margin-left: auto; }
 .tl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .tl-meta { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .tl-meta b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Control page: the live camera in place of Macros */
+.cam-live .panel-h { display: flex; align-items: center; justify-content: space-between; }
+.cam-live .cam-img { cursor: zoom-in; }

@@ -274,7 +274,10 @@ The Pi keeps a git checkout of this repo and follows **master on GitHub**.
   with nobody watching, nice 10) on 127.0.0.1:810<id>; nginx serves
   `/camera/<id>/stream` and `/snapshot`. Print page: **Camera** next to Watch
   in 3D (shown when the printer has one) opens it in a window; closing it ends
-  the stream. Tests: `python3 server/test_cameras.py`.
+  the stream. **Control page** (owner, 2026-12-25: "even if the printer isnt
+  printing", where Macros was): a live Camera card takes Macros' place (Macros
+  moves below the console), streaming only while the Control page is open
+  and the tab visible; a click opens the big window (`web/js/camera.js`). Tests: `python3 server/test_cameras.py`.
 - **Timelapse** (owner, 2026-12-25: "the printer sitting still but the part
   growing"; chosen per print, with video length and frames per second):
   `server/timelapse.py`, `web/js/timelapse.js`. **Every slice** calls

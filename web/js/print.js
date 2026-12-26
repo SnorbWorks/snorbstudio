@@ -2,10 +2,11 @@
 // speed/flow/fan, skipping objects, pause-at-layer, the print queue and the
 // temperature chart.
 
-import { mr, printerList } from './moonraker.js';
+import { mr } from './moonraker.js';
 import { $, $$, el, toast, attempt, confirmBox, fmtDuration, fmtFilament, fmtDate } from './ui.js';
 import * as fil from './filaments.js';
 import { openTimelapses } from './timelapse.js';
+import { cameraFor, openCamera } from './camera.js';
 
 let app;
 let meta = null, metaFile = null;
@@ -321,38 +322,11 @@ class TempChart {
 }
 
 // The camera watching this printer (picked on Maintenance > Printer; server/cameras.py).
-// The stream only runs while the window is open, so nothing is sent when nobody watches.
 async function initCamera() {
-  const btn = $('#job-cam');
-  const id = String(mr.printerId);
-  try {
-    const r = await fetch('/studio-api/cameras', { cache: 'no-store' });
-    if (!r.ok) return;
-    if (!(await r.json()).printers?.[id]?.camera) return;
-  } catch (e) { return; }
-  btn.classList.remove('hidden');
-  const me = (await printerList()).find((p) => String(p.id) === id);
-  btn.onclick = () => openCamera(id, me?.name || 'Printer');
+  const cam = await cameraFor(mr.printerId);
+  if (!cam) return;
+  $('#job-cam').classList.remove('hidden');
+  $('#job-cam').onclick = () => openCamera(cam.id, cam.name);
   $('#job-tl').classList.remove('hidden');
-  $('#job-tl').onclick = () => openTimelapses(id, me?.name || 'Printer');
-}
-
-function openCamera(id, name) {
-  const img = el('img', { class: 'cam-img', alt: 'Camera' });
-  const note = el('p', { class: 'muted small cam-note' }, 'Connecting to the camera…');
-  let box;
-  const close = () => { img.src = ''; box.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  box = el('div', { class: 'modal cam-modal', onclick: (e) => { if (e.target === box) close(); } },
-    el('div', { class: 'modal-card cam-card' },
-      el('div', { class: 'cam-head' },
-        el('h3', {}, `${name}: camera`),
-        el('a', { class: 'btn sm ghost', href: `/camera/${id}/snapshot`, target: '_blank', title: 'Open a still picture in a new tab' }, 'Snapshot'),
-        el('button', { class: 'btn sm', onclick: close }, 'Close')),
-      img, note));
-  img.onload = () => note.remove();
-  img.onerror = () => { note.textContent = 'The camera is not answering. Check it is plugged in, or pick it again on Maintenance > Printer.'; };
-  img.src = `/camera/${id}/stream?t=${Date.now()}`;
-  document.addEventListener('keydown', onKey);
-  document.body.append(box);
+  $('#job-tl').onclick = () => openTimelapses(cam.id, cam.name);
 }

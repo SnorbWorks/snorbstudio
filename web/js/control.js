@@ -3,10 +3,11 @@
 import { mr } from './moonraker.js';
 import { $, $$, el, toast, attempt, confirmBox } from './ui.js';
 import * as fil from './filaments.js';
+import { initControlCamera } from './camera.js';
 
 let mats = {};
 const HIDDEN_MACROS = new Set(['PRINT_START', 'PRINT_END', 'CANCEL_PRINT', 'PAUSE', 'RESUME',
-  'SET_PAUSE_NEXT_LAYER', 'SET_PAUSE_AT_LAYER', 'SET_PRINT_STATS_INFO', 'LOAD_FILAMENT', 'UNLOAD_FILAMENT']);
+  'SET_PAUSE_NEXT_LAYER', 'SET_PAUSE_AT_LAYER', 'SET_PRINT_STATS_INFO', 'LOAD_FILAMENT', 'UNLOAD_FILAMENT', 'TIMELAPSE_FRAME']);
 let step = 10;
 
 export function initControl(app) {
@@ -83,6 +84,13 @@ export function initControl(app) {
     el('div', { class: 'macro-grid', id: 'macro-grid' }));
   $('#page-control .console-card').before(card);
   mr.on('klippy', (s) => { if (s === 'ready') renderMacros(); });
+  // a printer with a camera shows it here instead, and Macros goes below the console
+  initControlCamera(app).then((cam) => {
+    if (!cam) return;
+    card.replaceWith(cam.card);
+    $('#page-control .console-card').after(card);
+    cam.sync();
+  });
 
   // ---- console
   initConsole();
